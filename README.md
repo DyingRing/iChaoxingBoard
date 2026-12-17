@@ -128,20 +128,16 @@ npm run dev
 首次打开是连接页：用学习通 App 扫一扫登录，或输入学习通账号/密码，或粘贴已登录浏览器的 Cookie。登录成功后面板会立即同步一次，通常需要 20–40 秒（课表按周拉取、作业逐条补截止时间）。  
 使用账号密码登录时，后续 Cookie 失效可由加密保存的账号密码自动续期；扫码或 Cookie 登录不会保存密码，Cookie 失效后需要重新扫码/登录。若遇到验证码或二次验证，会在界面提示重新登录。
 
-### Android 壳（桌面后端 + WebView）
+### Android 独立应用（本机后端 + Compose）
 
-仓库只有一个业务基线：桌面端 Node 后端负责同步、AI、自动化和数据，React 前端负责全部页面；Android 端是 WebView 壳，加载同一个前端和 API，不再维护独立的 Kotlin 后端。
+Android 端是完整独立应用，不依赖电脑或局域网后端：手机内部运行 Kotlin 版学习通客户端、SQLite、AI、自动化和前台服务，界面使用 Jetpack Compose。它与桌面端在同一个 `master` 仓库基线中维护，但两端各自打包，Android 不需要电脑运行。
 
 ```bash
-# 电脑端：允许局域网内的 Android 访问（仅在可信 Wi-Fi 使用）
-HOST=0.0.0.0 PORT=8787 ./start.sh
-
-# 另一终端构建 Android 壳
 cd android
-gradle :app:assembleRelease --no-daemon
+./gradlew :app:assembleRelease
 ```
 
-首次打开 Android App 后填写电脑的局域网地址，例如 `http://192.168.1.100:8787`，App 会校验 `/api/health` 后保存。手机和电脑需在同一 Wi-Fi，电脑防火墙需放行端口。源码和说明见 [android/README.md](./android/README.md)。
+首次打开直接使用 App 内的账号密码登录；遇到验证码、滑块或手机验证时，App 会弹出内嵌 WebView 完成验证后继续。源码和说明见 [android/README.md](./android/README.md)。
 
 ### 数据与凭据位置
 
@@ -153,7 +149,7 @@ data/
   study.db-wal/shm SQLite WAL
 ```
 
-- 所有数据只存在电脑本机，默认只监听 `127.0.0.1:8787`；Android 壳需要显式设置 `HOST=0.0.0.0`，不要在不可信网络或公网暴露端口。
+- 桌面版数据只存在项目本机 `data/`，默认监听 `127.0.0.1:8787`；Android 版数据存在 App 私有 SQLite/Keystore，不依赖桌面后端。
 - 学习通密码只用于登录与续期；保存时与 Cookie/密钥一起放在 `vault.enc`，不写日志，不从接口返回原文。
 - 设置页只会显示“是否已配置”，不会回显密钥。
 - 推荐用“扫码登录”：用学习通 App 扫一扫并在手机上点击确认即可，无需在本地输入密码。
@@ -198,7 +194,7 @@ web/
     pages/               Today / Tasks / Calendar / Courses / Automation / Settings / Connect
     components/          Layout、TaskRow、TaskDrawer、NewTaskModal
     styles.css           课序的纸面工作台视觉系统（支持深色与移动端）
-android/                 Android WebView 壳（不包含独立后端）
+android/                 Android 独立应用（Kotlin 后端 + Jetpack Compose）
 .github/workflows/ci.yml 类型检查、单测与构建 CI
 ```
 

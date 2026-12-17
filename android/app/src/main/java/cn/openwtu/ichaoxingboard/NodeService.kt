@@ -77,7 +77,6 @@ class NodeService : Service() {
 
             Os.setenv("STUDY_DATA_DIR", dataDir.absolutePath, true)
             Os.setenv("STUDY_WEB_DIST", File(projectDir, "web").absolutePath, true)
-            Os.setenv("STUDY_SQLJS_WASM", File(projectDir, "sql-wasm.wasm").absolutePath, true)
             Os.setenv("HOME", dataDir.absolutePath, true)
             Os.setenv("TMPDIR", cacheDir.absolutePath, true)
             Os.setenv("HOST", "127.0.0.1", true)

@@ -14,7 +14,7 @@ await build({
   bundle: true,
   platform: 'node',
   format: 'esm',
-  target: 'node18',
+  target: 'node22',
   mainFields: ['module', 'main'],
   banner: {
     js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);",
@@ -26,11 +26,6 @@ await build({
   outfile: path.join(outDir, 'main.js'),
   logLevel: 'info',
 });
-
-fs.copyFileSync(
-  path.join(root, 'node_modules', 'sql.js', 'dist', 'sql-wasm.wasm'),
-  path.join(outDir, 'sql-wasm.wasm'),
-);
 
 const fontDataDir = path.join(outDir, 'data');
 fs.mkdirSync(fontDataDir, { recursive: true });

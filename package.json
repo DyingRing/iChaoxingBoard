@@ -10,7 +10,7 @@
   },
   "homepage": "https://github.com/OpenWTU/iChaoxingBoard#readme",
   "engines": {
-    "node": ">=18.20.0"
+    "node": ">=22.16.0"
   },
   "workspaces": [
     "server",

@@ -1,18 +1,10 @@
 import { createRequire } from 'node:module';
 import { DB_PATH } from './config.ts';
-import { createSqlJsDatabase } from './sqljs-adapter.ts';
 
 const require = createRequire(import.meta.url);
-let DatabaseSync: (new (path: string) => any) | null = null;
-try {
-  // 桌面端 Node 22+ 使用内置 SQLite；Android 内嵌 Node 18 由 sql.js 兜底。
-  ({ DatabaseSync } = require('node:sqlite') as { DatabaseSync: new (path: string) => any });
-} catch {
-  DatabaseSync = null;
-}
+const { DatabaseSync } = require('node:sqlite') as { DatabaseSync: new (path: string) => any };
 
-const useSqlJs = process.env.STUDY_FORCE_SQLJS === '1' || !DatabaseSync;
-export const db: any = useSqlJs ? await createSqlJsDatabase(DB_PATH) : new DatabaseSync!(DB_PATH);
+export const db = new DatabaseSync(DB_PATH);
 db.exec('PRAGMA journal_mode = WAL');
 db.exec('PRAGMA foreign_keys = ON');
 db.exec('PRAGMA busy_timeout = 5000');

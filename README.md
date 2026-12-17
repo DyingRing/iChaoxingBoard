@@ -102,7 +102,7 @@
 
 ## 快速开始
 
-环境要求：Node.js ≥ 18.20（桌面端推荐 22.16+，使用内置 `node:sqlite`；Android 壳内嵌 Node 18.20.4 时自动使用 `sql.js` 兼容层）；npm。
+环境要求：Node.js ≥ 22.16（内置 `node:sqlite`）；Android 壳内嵌 Node 24.22.1 LTS 完整运行时；npm。
 
 ```bash
 git clone https://github.com/OpenWTU/iChaoxingBoard.git
@@ -133,7 +133,7 @@ npm run dev
 仓库只维护一套后端和一套前端：`server/` 是 Node 后端，`web/` 是 React 前端。桌面端直接运行它们；Android 端是兼容壳，内置 Node.js for Mobile 运行时，把同一份 `server/` 打包成 `main.js` 放进 APK，在手机上以 `127.0.0.1:8787` 本机运行，再用 WebView 打开同一套 `web/` 前端。手机端不复制业务逻辑，也可以连接桌面部署的同一个后端。
 
 ```bash
-# 1) 安装 Android NDK 24.0.8215888 与 CMake 3.22.1（首次）
+# 1) 安装 Android NDK 27.3.13750724 与 CMake 3.22.1（首次）
 # 2) 构建 Android 壳 APK（自动打包 Node 后端、前端与 nodejs-mobile 运行时）
 npm run android:apk
 ```

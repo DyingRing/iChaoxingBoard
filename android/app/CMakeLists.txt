@@ -11,5 +11,5 @@ set_target_properties(libnode PROPERTIES
 
 find_library(log-lib log)
 
-target_compile_options(native-lib PRIVATE -std=c++17 -fexceptions)
+target_compile_options(native-lib PRIVATE -std=c++20 -fexceptions)
 target_link_libraries(native-lib libnode ${log-lib})

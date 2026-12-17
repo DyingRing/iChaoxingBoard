@@ -20,14 +20,14 @@ android {
         targetSdk = 34
         versionCode = 2
         versionName = "2.0.0"
-        ndkVersion = "24.0.8215888"
+        ndkVersion = "27.3.13750724"
         ndk {
             abiFilters += "arm64-v8a"
         }
         externalNativeBuild {
             cmake {
                 arguments += listOf("-DANDROID_STL=c++_shared")
-                cppFlags += "-std=c++17"
+                cppFlags += "-std=c++20"
             }
         }
     }

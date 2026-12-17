@@ -10,9 +10,12 @@
   },
   "homepage": "https://github.com/OpenWTU/iChaoxingBoard#readme",
   "engines": {
-    "node": ">=22.16.0"
+    "node": ">=18.20.0"
   },
-  "workspaces": ["server", "web"],
+  "workspaces": [
+    "server",
+    "web"
+  ],
   "scripts": {
     "dev": "concurrently -n API,WEB -c blue,green \"npm run dev -w server\" \"npm run dev -w web\"",
     "build": "npm run build -w web",
@@ -20,9 +23,13 @@
     "typecheck": "npm run typecheck -w server && npm run typecheck -w web",
     "test": "npm run test -w server",
     "check": "npm run typecheck && npm test && npm run build",
+    "android:node": "node scripts/build-android-node.mjs",
+    "android:runtime": "bash scripts/prepare-android-node-runtime.sh",
+    "android:apk": "bash scripts/build-android-shell.sh",
     "clean": "rm -rf web/dist coverage *.tsbuildinfo"
   },
   "devDependencies": {
-    "concurrently": "^9.2.1"
+    "concurrently": "^9.2.1",
+    "esbuild": "^0.25.12"
   }
 }

@@ -1,42 +1,20 @@
-# 课序 Android（独立版）
+# 课序 Android 兼容壳（内嵌 Node 后端）
 
-这是 `iChaoxingBoard` 的原生 Android 独立应用，位于 `master` 仓库的 `android/` 目录，不依赖桌面端 Node 服务或局域网后端。
+Android 端不再是第二套业务实现，而是桌面代码的兼容壳：
+
+- **一套后端**：`server/` 的 Node/TypeScript 后端；
+- **一套前端**：`web/` 的 React + Vite 前端；
+- **Android 壳**：`android/` 中使用 nodejs-mobile（Node 18.20.4）把打包后的 Node 后端跑在手机本机 `127.0.0.1:8787`，WebView 加载同一套前端；
+- **桌面部署**：直接运行仓库根目录的 `./start.sh`，与 Android 共用代码和 API，但各自使用本机数据。
 
 ## 架构
 
-- **界面**：Kotlin + Jetpack Compose，Material 3。
-- **后端**：全部在 App 内用 Kotlin 重写：
-  - `data/`：SQLite 数据库、Android Keystore 加密凭据库、配置与同步仓库
-  - `chaoxing/`：学习通 OkHttp 会话、登录、课程/作业/考试/章节/课表解析、字体解码
-  - `ai/`：OpenAI 兼容接口、图片题多模态、答案规范化、AI 思考记录
-  - `automation/`：章节任务、章节测验、逐题作业、考试自动作答与交卷
-  - `service/`：前台服务、后台同步/提醒/自动化队列、通知渠道
-- **凭据**：账号、Cookie、AI Key、通知密钥使用 Android Keystore AES-GCM 加密，保存在本机；不使用网络后端。
-- **数据**：所有业务数据保存在 App 私有 SQLite，不依赖桌面端 `data/` 目录，也不导入旧数据库。
-
-## 功能概览
-
-- 底部导航：5 个手机端入口（今日/任务/课程/日历/我的），悬浮圆角底栏，自动/设置收纳到“我的”，含待办与未读角标、系统返回键逻辑
-- 今日工作台：渐变 Hero 卡片、统计磁贴、今日重点、今日安排、课表、最近完成与消息
-- 任务收件箱：筛选标签、任务卡片、新建任务、置顶/忽略/完成、AI 自动化入口
-- 课程：课程进度卡片、课程排名、自动排程开关、章节任务与一键自动处理
-- 日历：月历网格、按日查看、手动添加/删除学习时段
-- 自动化：章节视频/文档/阅读/直播/测验、逐题作业、考试逐题作答与交卷
-- AI：图片题多模态、答案规范化、Pro 独立复查作业草稿、思考记录
-- 通知：Android 本地通知、Server酱、企业微信、Qmsg、Webhook、SMTP 邮件
-- 后台：前台服务保持同步、提醒与自动化运行
-
-## 验证码、滑块、手机验证
-
-自动化遇到验证时不会直接终止为“需要人工”：
-
-1. 任务进入 `awaiting_interaction` 状态；
-2. App 弹出全屏 WebView，把学习通会话 Cookie 注入真实 Chaoxing 页面；
-3. 用户在页面内完成滑块、验证码、手机验证或登录；
-4. WebView 自动检测或点击“完成，继续”后，把当前 URL、HTML、Cookie 回传；
-5. 自动化任务继续执行；考试入口进入答题页时会把题面 HTML 交给后端继续逐题作答。
-
-如果页面自动检测失败，始终保留“完成，继续”按钮作为兜底，不会进入不可恢复的“需要人工”死状态。
+- `scripts/build-android-node.mjs` 用 esbuild 把 `server/src/index.ts` 打包成 `android/app/src/main/assets/nodejs-project/main.js`，同时复制 `web/dist`、字体映射表和 `sql.js` WASM。
+- `scripts/prepare-android-node-runtime.sh` 下载 nodejs-mobile v18.20.4 Android 运行时，提取 `libnode.so`（arm64-v8a）和 Node 头文件。
+- `NodeService`（前台服务）把 assets 复制到 `filesDir/nodejs-project`，设置 `STUDY_DATA_DIR` 等环境变量，通过 JNI 启动 `node main.js`。
+- `MainActivity` 等待 `/api/health` 后，用全屏 WebView 打开 `http://127.0.0.1:8787/`。
+- 数据目录：`filesDir/node-data`（SQLite、vault.enc、密钥），应用升级保留。
+- 后端在桌面端优先使用 Node 22 的 `node:sqlite`；Android 的 Node 18 自动回退到 `sql.js` 兼容层（同为同步 SQLite 接口）。
 
 ## 构建
 
@@ -44,19 +22,31 @@
 
 - JDK 17
 - Android SDK Platform 34、Build-Tools 34.0.0
-- Gradle 8.7（或使用仓库内 wrapper）
+- Android NDK `24.0.8215888`、CMake `3.22.1`
+- Gradle 8.7
+- 首次构建需要网络下载 nodejs-mobile 运行时（约 55 MB）和 npm 依赖
 
 ```bash
-cd android
-./gradlew :app:assembleRelease
+# 在仓库根目录
+npm ci
+npm run android:apk
 ```
 
-如果本机未设置环境变量：
+或者分步：
+
+```bash
+npm run build                         # 构建 React 前端
+npm run android:node                  # 打包 Node 后端与前端资源
+npm run android:runtime               # 下载 nodejs-mobile libnode.so 与头文件
+cd android && ./gradlew :app:assembleRelease
+```
+
+如果系统没有设置环境变量：
 
 ```bash
 export JAVA_HOME=/home/test19124/android-toolchain/jdk17
 export ANDROID_HOME=/home/test19124/android-toolchain/sdk
-export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$PATH"
+export PATH="$JAVA_HOME/bin:/home/test19124/android-toolchain/gradle/bin:$ANDROID_HOME/platform-tools:$PATH"
 ```
 
 产物：
@@ -65,21 +55,26 @@ export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$PATH"
 android/app/build/outputs/apk/release/app-release.apk
 ```
 
+## 运行时说明
+
+- 首次启动会弹出通知权限请求（Android 13+），`NodeService` 以前台服务保持 Node 后端存活。
+- 本地 API 固定为 `http://127.0.0.1:8787`；WebView 不访问外部桌面地址。
+- 学习通扫码/验证码页面会在 WebView 内打开；站外链接交给系统浏览器。
+- 返回键：WebView 有历史时后退，否则弹出“刷新页面 / 退出应用”。
+- 清理数据：系统设置中清除应用数据会同时清除本机 `study.db`、凭据和配置。
+- 默认只打包 `arm64-v8a`；若需 32 位设备需自行补充 `armeabi-v7a` 的 libnode.so 并在 `build.gradle.kts` 中放开 ABI。
+
+## 已知限制
+
+- nodejs-mobile 官方预编译版本是 Node 18.20.4，不再活跃维护；Node 22.9 源码分支存在，但当前脚本使用稳定预编译包。
+- `sql.js` 兼容层会把每次写操作导出到磁盘，写性能低于桌面端的原生 `node:sqlite`；适合单用户学习工作台场景。
+- Android 端当前使用 WebView，不做 Compose 原生重写；桌面通知能力（`notify-send`）在手机上关闭，改用页面通知、Server酱/企业微信/Qmsg/Webhook/邮件渠道。
+- 需要真机验证 Node 启动、WebView 渲染与学习通扫码/自动化完整链路。
+
 ## 签名
 
-本地 Release keystore 位于：
-
-```text
-android/local-signing/release.jks
-android/local-signing/keystore.properties
-```
-
-该目录被 `.gitignore` 忽略，不会进入版本库。密码由脚本随机生成并保存在本机属性文件中；以后升级同一应用必须保留这两个文件，否则无法覆盖安装旧版本。
+本地 Release keystore 位于 `android/local-signing/release.jks` 和 `android/local-signing/keystore.properties`，不进入版本库；升级覆盖安装时保留这两个文件。
 
 - applicationId：`cn.openwtu.ichaoxingboard`
 - 最低系统：Android 10（API 29）
 - 目标系统：Android 14（API 34）
-
-## 发布记录
-
-Android 源码已和桌面端统一维护在 `master` 基线；旧的原生后端分支与 WebView 远程壳方案不再作为开发基线。

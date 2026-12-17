@@ -22,3 +22,8 @@ android/local.properties
 android/local-signing/
 android/*.iml
 android/**/*.iml
+android/app/.cxx/
+android/app/libnode/
+android/app/src/main/jniLibs/
+android/app/src/main/assets/nodejs-project/
+.cache/

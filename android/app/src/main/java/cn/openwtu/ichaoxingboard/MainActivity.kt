@@ -1,387 +1,235 @@
 package cn.openwtu.ichaoxingboard
 
 import android.Manifest
+import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.DownloadListener
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
-import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
-import androidx.activity.compose.setContent
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import cn.openwtu.ichaoxingboard.data.AccountInfo
-import cn.openwtu.ichaoxingboard.data.TaskItem
-import cn.openwtu.ichaoxingboard.service.AutomationService
-import cn.openwtu.ichaoxingboard.ui.LoginScreen
-import cn.openwtu.ichaoxingboard.ui.TodayScreen
-import cn.openwtu.ichaoxingboard.ui.TasksScreen
-import cn.openwtu.ichaoxingboard.ui.CoursesScreen
-import cn.openwtu.ichaoxingboard.ui.CalendarScreen
-import cn.openwtu.ichaoxingboard.ui.AutomationScreen
-import cn.openwtu.ichaoxingboard.ui.SettingsScreen
-import cn.openwtu.ichaoxingboard.ui.MoreScreen
-import cn.openwtu.ichaoxingboard.ui.VerificationActivity
-import cn.openwtu.ichaoxingboard.ui.formatDate
-import cn.openwtu.ichaoxingboard.ui.theme.AppTheme
-import cn.openwtu.ichaoxingboard.ui.theme.BrandIndigo
-import cn.openwtu.ichaoxingboard.ui.theme.BrandIndigoSoft
-import cn.openwtu.ichaoxingboard.ui.theme.BrandAmber
-import kotlinx.coroutines.launch
+import java.net.HttpURLConnection
+import java.net.URL
 
-class MainActivity : ComponentActivity() {
+/**
+ * Android 壳只做一件事：启动本机 Node 后端，并用 WebView 打开同一套 Web 前端。
+ * 业务、数据库、AI、自动化和通知全部在嵌入的 Node server 中，不再复制到 Kotlin。
+ */
+class MainActivity : Activity() {
+    private var webView: WebView? = null
+    private var statusView: TextView? = null
+    private var retryButton: Button? = null
+    private var destroyed = false
+    private val baseUrl = "http://127.0.0.1:${NodeService.PORT}"
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { AppTheme { AppRoot() } }
-    }
-}
-
-private data class NavItem(val key: String, val label: String, val icon: String)
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun AppRoot() {
-    val context = LocalContext.current
-    val app = App.instance
-    val repo = app.repository
-    val scope = rememberCoroutineScope()
-    var account by remember { mutableStateOf(repo.account) }
-    var refresh by remember { mutableIntStateOf(0) }
-    var syncing by remember { mutableStateOf(false) }
-    var page by remember { mutableStateOf("today") }
-    var selectedTask by remember { mutableStateOf<TaskItem?>(null) }
-
-    fun notify(message: String) { Toast.makeText(context, message, Toast.LENGTH_SHORT).show() }
-    fun changed() { refresh++ }
-
-    val activityLauncher = androidx.activity.compose.rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        val cookiesJson = result.data?.getStringExtra("cookiesJson")
-        if (!cookiesJson.isNullOrBlank()) {
-            runCatching { org.json.JSONObject(cookiesJson) }.getOrNull()?.let { obj ->
-                val map = mutableMapOf<String, String>()
-                for (key in obj.keys()) map[key] = obj.optString(key)
-                repo.client.setCookies(map)
-                repo.config.saveCookies(map)
-                repo.config.lastLoginAt = java.time.Instant.now().toString()
-                account = repo.account
-                notify("学习通登录已导入")
-                scope.launch { runCatching { repo.syncAll() }.onFailure { notify(it.message ?: "同步失败") }; changed() }
-            }
+        window.statusBarColor = Color.parseColor("#F6F4EE")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
         }
-        changed()
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 100)
+        }
+        showLoading()
+        startBackend()
     }
 
-    val permissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
-    fun openWebLogin() {
-        activityLauncher.launch(Intent(context, VerificationActivity::class.java).apply {
-            putExtra("mode", "login")
-            putExtra("kind", "login")
-            putExtra("title", "学习通登录 / 验证")
-            putExtra("url", "https://passport2.chaoxing.com/login?fid=&newversion=true&refer=https%3A%2F%2Fi.chaoxing.com")
+    private fun showLoading() {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(Color.parseColor("#F6F4EE"))
+            setPadding(dp(28), dp(28), dp(28), dp(28))
+        }
+        root.addView(TextView(this).apply {
+            text = "课序"
+            textSize = 30f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setTextColor(Color.parseColor("#4054D6"))
+            gravity = Gravity.CENTER
         })
-    }
-
-    fun openBrowse(url: String, title: String) {
-        activityLauncher.launch(Intent(context, VerificationActivity::class.java).apply {
-            putExtra("mode", "browse")
-            putExtra("title", title)
-            putExtra("url", url)
+        root.addView(TextView(this).apply {
+            text = "Android 壳 · 内嵌 Node 后端"
+            textSize = 13f
+            setTextColor(Color.parseColor("#697386"))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(6), 0, dp(22))
         })
-    }
-
-    val interaction by repo.interaction.collectAsState()
-    LaunchedEffect(interaction?.id) {
-        val request = interaction ?: return@LaunchedEffect
-        activityLauncher.launch(Intent(context, VerificationActivity::class.java).apply {
-            putExtra("mode", "interaction")
-            putExtra("kind", request.kind)
-            putExtra("title", request.title)
-            putExtra("url", request.url)
-        })
-    }
-
-    LaunchedEffect(account.bound) {
-        if (account.bound) {
-            AutomationService.start(context)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-            ) permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        statusView = TextView(this).apply {
+            text = "正在启动本地 Node 后端…"
+            textSize = 14f
+            setTextColor(Color.parseColor("#1D2433"))
+            gravity = Gravity.CENTER
         }
-    }
-
-    fun syncNow() {
-        if (syncing) return
-        syncing = true
-        scope.launch {
-            try {
-                val report = repo.syncAll()
-                notify("同步完成：${report.tasks} 个任务" + if (report.warnings.isNotEmpty()) "，${report.warnings.size} 条提示" else "")
-                account = repo.account
-            } catch (e: Exception) {
-                notify(e.message ?: "同步失败")
-                if (e is cn.openwtu.ichaoxingboard.chaoxing.AuthException) account = AccountInfo(false, repo.config.username)
-            } finally { syncing = false; changed() }
+        root.addView(statusView)
+        retryButton = Button(this).apply {
+            text = "重试"
+            visibility = View.GONE
+            isAllCaps = false
+            setOnClickListener { retryBackend() }
         }
+        root.addView(retryButton)
+        setContentView(root)
     }
 
-    fun enqueue(task: TaskItem, kind: String? = null) {
-        if (task.completed) { notify("任务已完成"); return }
-        repo.enqueueTask(task.id, kind ?: task.kind)
-        AutomationService.start(context)
-        notify("已加入自动化队列")
-        changed()
+    private fun startBackend() {
+        val intent = Intent(this, NodeService::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent) else startService(intent)
+        pollBackend()
     }
 
-    if (!account.bound) {
-        LoginScreen(
-            repo = repo,
-            onLoggedIn = {
-                account = repo.account
-                AutomationService.start(context)
-                scope.launch { runCatching { repo.syncAll() }.onFailure { notify(it.message ?: "同步失败") }; changed() }
-            },
-            onOpenWeb = { openWebLogin() },
-        )
-        return
+    private fun retryBackend() {
+        retryButton?.visibility = View.GONE
+        statusView?.text = "正在重新启动本地 Node 后端…"
+        startBackend()
     }
 
-    val navItems = listOf(
-        NavItem("today", "今日", "⌂"), NavItem("tasks", "任务", "☰"), NavItem("courses", "课程", "▤"),
-        NavItem("calendar", "日历", "◷"), NavItem("more", "我的", "⋯"),
-    )
-    val bottomKey = if (page == "automation" || page == "settings") "more" else page
-    val pageTitle = when (page) {
-        "today" -> "今日"; "tasks" -> "任务"; "courses" -> "课程"; "calendar" -> "日历"
-        "more" -> "我的"; "automation" -> "自动化队列"; "settings" -> "设置"; else -> "学习工作台"
-    }
-    val badgeTasks = remember(refresh) { repo.db.listTasks().count { !it.completed } }
-    val badgeUnread = remember(refresh) { repo.db.listNotifications(50).count { it.readAt == null } }
-    BackHandler(enabled = page != "today") {
-        page = when (page) {
-            "automation", "settings" -> "more"
-            "more" -> "today"
-            else -> "today"
-        }
-    }
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                title = {
-                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                        Surface(shape = RoundedCornerShape(12.dp), color = BrandIndigo, modifier = Modifier.padding(end = 8.dp)) {
-                            Text("课", color = androidx.compose.ui.graphics.Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp))
-                        }
-                        Column {
-                            Text("课序", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                            Text(pageTitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
+    private fun pollBackend() {
+        Thread(Runnable {
+            var ready = false
+            for (i in 0 until 180) {
+                if (destroyed || webView != null) return@Runnable
+                var connection: HttpURLConnection? = null
+                try {
+                    connection = URL("$baseUrl/api/health").openConnection() as HttpURLConnection
+                    connection.connectTimeout = 800
+                    connection.readTimeout = 800
+                    connection.requestMethod = "GET"
+                    val code = connection.responseCode
+                    val body = if (code in 200..299) connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() } else ""
+                    if (code in 200..299 && body.contains("\"ok\"")) {
+                        ready = true
+                        break
                     }
-                },
-                navigationIcon = {
-                    if (page == "automation" || page == "settings") {
-                        Surface(onClick = { page = "more" }, shape = CircleShape, color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.padding(start = 8.dp, end = 4.dp)) {
-                            Text("←", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
-                        }
-                    }
-                },
-                colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
-                actions = {
-                    Surface(onClick = { syncNow() }, enabled = !syncing, shape = RoundedCornerShape(50), color = BrandIndigoSoft, modifier = Modifier.padding(end = 12.dp)) {
-                        Text(if (syncing) "同步中…" else "↻ 同步", color = BrandIndigo, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
-                    }
-                },
-            )
-        },
-        bottomBar = {
-            MobileBottomBar(
-                items = navItems, selectedKey = bottomKey,
-                badges = mapOf("tasks" to badgeTasks, "more" to badgeUnread),
-                onSelect = { page = it },
-            )
-        },
-    ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
-            when (page) {
-                "today" -> TodayScreen(repo, refresh, onNavigate = { page = it }, onTask = { selectedTask = it }, onAuto = { enqueue(it) }, onChanged = { changed() })
-                "tasks" -> TasksScreen(repo, refresh, onTask = { selectedTask = it }, onAuto = { enqueue(it) }, onChanged = { changed() })
-                "courses" -> CoursesScreen(repo, refresh, onTask = { selectedTask = it }, onAuto = { enqueue(it) }, onChanged = { changed() })
-                "calendar" -> CalendarScreen(repo, refresh, onTask = { selectedTask = it }, onChanged = { changed() })
-                "more" -> MoreScreen(repo, refresh, onOpenAutomation = { page = "automation" }, onOpenSettings = { page = "settings" }, onChanged = { changed() })
-                "automation" -> AutomationScreen(repo, refresh, onBrowse = { url, title -> openBrowse(url, title) }, onChanged = { changed() })
-                "settings" -> SettingsScreen(
-                    repo, refresh,
-                    onLoggedOut = { account = repo.account; page = "today" },
-                    onOpenWeb = { openWebLogin() },
-                    onOpenAutomation = { page = "automation" },
-                    onChanged = { changed() },
-                )
+                } catch (_: Throwable) {
+                    // 后端线程仍在启动，继续轮询。
+                } finally {
+                    connection?.disconnect()
+                }
+                try { Thread.sleep(250) } catch (_: InterruptedException) { return@Runnable }
             }
+            runOnUiThread {
+                if (destroyed) return@runOnUiThread
+                if (ready) {
+                    showWeb()
+                } else {
+                    statusView?.text = "本地后端启动超时，请再试一次"
+                    retryButton?.visibility = View.VISIBLE
+                }
+            }
+        }, "node-healthcheck").start()
+    }
+
+    private fun showWeb() {
+        if (destroyed || webView != null) return
+        val view = WebView(this)
+        webView = view
+        view.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            loadWithOverviewMode = true
+            useWideViewPort = true
+            javaScriptCanOpenWindowsAutomatically = false
+            allowFileAccess = false
+            allowContentAccess = true
+            mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+            builtInZoomControls = false
+            displayZoomControls = false
+            mediaPlaybackRequiresUserGesture = false
+            setSupportZoom(false)
         }
-    }
+        CookieManager.getInstance().apply {
+            setAcceptCookie(true)
+            setAcceptThirdPartyCookies(view, true)
+        }
+        view.webChromeClient = WebChromeClient()
+        view.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                val uri = request?.url ?: return false
+                val host = uri.host.orEmpty()
+                val inApp = host == "127.0.0.1" || host == "localhost" ||
+                    host == "chaoxing.com" || host.endsWith(".chaoxing.com")
+                if (inApp) return false
+                return openExternal(uri)
+            }
 
-    selectedTask?.let { task ->
-        TaskDetailDialog(
-            task = task, repo = repo,
-            onDismiss = { selectedTask = null },
-            onChanged = { changed(); selectedTask = repo.db.getTask(task.id) },
-            onAuto = { kind -> enqueue(task, kind) },
-            onBrowse = { url, title -> openBrowse(url, title) },
-        )
-    }
-}
-
-@Composable
-private fun MobileBottomBar(
-    items: List<NavItem>, selectedKey: String,
-    badges: Map<String, Int>, onSelect: (String) -> Unit,
-) {
-    Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
-        Surface(
-            shape = RoundedCornerShape(26.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
-            shadowElevation = 10.dp,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp),
-                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                for (item in items) {
-                    val selected = item.key == selectedKey
-                    val badge = badges[item.key] ?: 0
-                    Column(
-                        Modifier.weight(1f).clip(RoundedCornerShape(20.dp))
-                            .clickable { onSelect(item.key) }
-                            .padding(vertical = if (selected) 7.dp else 6.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Box(
-                                Modifier.size(width = 42.dp, height = 30.dp).clip(RoundedCornerShape(50))
-                                    .background(if (selected) BrandIndigoSoft else Color.Transparent),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(item.icon, color = if (selected) BrandIndigo else MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-                            }
-                            if (badge > 0) {
-                                Surface(
-                                    shape = CircleShape, color = BrandAmber,
-                                    modifier = Modifier.align(Alignment.TopEnd).padding(top = 0.dp, end = 1.dp),
-                                ) {
-                                    Text(
-                                        if (badge > 99) "99+" else badge.toString(), color = Color.White,
-                                        fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1,
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
-                                    )
-                                }
-                            }
-                        }
-                        Spacer(Modifier.height(1.dp))
-                        Text(
-                            item.label,
-                            color = if (selected) BrandIndigo else MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+            override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: android.webkit.WebResourceError?) {
+                if (request?.isForMainFrame == true) {
+                    val html = """
+                        <html><head><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+                        <body style="font-family:sans-serif;background:#f6f4ee;color:#1d2433;padding:32px;line-height:1.7">
+                        <h2>前端暂时没有响应</h2>
+                        <p>本地 Node 后端可能仍在启动，稍等几秒后重试。</p>
+                        <p style="color:#697386;font-size:13px">${error?.description ?: ""}</p>
+                        <button onclick="location.href='$baseUrl/'" style="padding:12px 18px;border:0;border-radius:12px;background:#4054d6;color:white;font-size:15px">重新加载</button>
+                        </body></html>
+                    """.trimIndent()
+                    view?.loadDataWithBaseURL(baseUrl, html, "text/html", "UTF-8", null)
                 }
             }
         }
+        view.setDownloadListener(DownloadListener { url, _, _, _, _ -> openExternal(Uri.parse(url)) })
+        setContentView(view)
+        view.loadUrl("$baseUrl/")
     }
-}
 
-@Composable
-private fun TaskDetailDialog(
-    task: TaskItem, repo: cn.openwtu.ichaoxingboard.data.AppRepository,
-    onDismiss: () -> Unit, onChanged: () -> Unit,
-    onAuto: (String?) -> Unit, onBrowse: (String, String) -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(26.dp),
-        containerColor = MaterialTheme.colorScheme.surface,
-        title = { Text(task.title) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
-                Text("${task.kindLabel} · ${task.courseName}", style = MaterialTheme.typography.bodyMedium)
-                Text("状态：${task.status.ifEmpty { if (task.completed) "已完成" else "未完成" }}", style = MaterialTheme.typography.bodySmall)
-                Text("截止：${formatDate(task.deadline)}", style = MaterialTheme.typography.bodySmall)
-                if (task.score != null) Text("成绩：${task.score}", style = MaterialTheme.typography.bodySmall)
-                if (task.description.isNotBlank()) Text(task.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = { repo.updateTask(task.id, completed = !task.completed); onChanged() }) { Text(if (task.completed) "恢复未完成" else "标记完成") }
-                    TextButton(onClick = { repo.updateTask(task.id, pinned = !task.pinned); onChanged() }) { Text(if (task.pinned) "取消置顶" else "置顶") }
-                }
-                Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
-                    if (!task.completed && task.kind in listOf("chapter", "homework", "exam")) {
-                        Button(onClick = { onAuto(null) }) { Text(if (task.kind == "exam") "AI 自动考试" else if (task.kind == "homework") "AI 作答" else "自动章节") }
-                    }
-                    if (!task.completed && task.kind == "homework") {
-                        TextButton(onClick = { onAuto("homework_submit") }) { Text("提交草稿") }
-                        TextButton(onClick = { onAuto("homework_check") }) { Text("检查草稿") }
-                    }
-                }
-                val url = task.url.ifBlank { task.detailUrl }
-                if (url.isNotBlank()) TextButton(onClick = { onBrowse(url, task.title) }) { Text("打开学习通页面") }
-                val traces = remember(task.id) { repo.db.listTraces(task.id, 5) }
-                if (traces.isNotEmpty()) {
-                    Text("AI 思考记录（最近 ${traces.size} 条）", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 8.dp))
-                    for (trace in traces.take(3)) {
-                        Text("[${trace.mode}] ${trace.questionTitle.take(40)} → ${trace.answer ?: "无"}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    private fun openExternal(uri: Uri): Boolean {
+        return try {
+            startActivity(Intent(Intent.ACTION_VIEW, uri))
+            true
+        } catch (_: Throwable) {
+            Toast.makeText(this, "没有可打开此链接的应用", Toast.LENGTH_SHORT).show()
+            true
+        }
+    }
+
+    private fun showRootMenu() {
+        AlertDialog.Builder(this)
+            .setTitle("课序")
+            .setItems(arrayOf("刷新页面", "退出应用")) { _, which ->
+                when (which) {
+                    0 -> webView?.reload()
+                    1 -> {
+                        stopService(Intent(this, NodeService::class.java))
+                        finish()
                     }
                 }
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
-    )
+            .show()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        val view = webView
+        if (view != null && view.canGoBack()) {
+            view.goBack()
+            return
+        }
+        if (view != null) showRootMenu() else finish()
+    }
+
+    override fun onDestroy() {
+        destroyed = true
+        webView?.destroy()
+        webView = null
+        super.onDestroy()
+    }
 }

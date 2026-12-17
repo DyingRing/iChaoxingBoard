@@ -102,7 +102,7 @@
 
 ## 快速开始
 
-环境要求：Node.js ≥ 22.16（使用内置 `node:sqlite`，本项目实测 Node 26.13.1）；npm。
+环境要求：Node.js ≥ 18.20（桌面端推荐 22.16+，使用内置 `node:sqlite`；Android 壳内嵌 Node 18.20.4 时自动使用 `sql.js` 兼容层）；npm。
 
 ```bash
 git clone https://github.com/OpenWTU/iChaoxingBoard.git
@@ -128,16 +128,17 @@ npm run dev
 首次打开是连接页：用学习通 App 扫一扫登录，或输入学习通账号/密码，或粘贴已登录浏览器的 Cookie。登录成功后面板会立即同步一次，通常需要 20–40 秒（课表按周拉取、作业逐条补截止时间）。  
 使用账号密码登录时，后续 Cookie 失效可由加密保存的账号密码自动续期；扫码或 Cookie 登录不会保存密码，Cookie 失效后需要重新扫码/登录。若遇到验证码或二次验证，会在界面提示重新登录。
 
-### Android 独立应用（本机后端 + Compose）
+### Android 壳（内嵌同一套 Node 后端）
 
-Android 端是完整独立应用，不依赖电脑或局域网后端：手机内部运行 Kotlin 版学习通客户端、SQLite、AI、自动化和前台服务，界面使用 Jetpack Compose。它与桌面端在同一个 `master` 仓库基线中维护，但两端各自打包，Android 不需要电脑运行。
+仓库只维护一套后端和一套前端：`server/` 是 Node 后端，`web/` 是 React 前端。桌面端直接运行它们；Android 端是兼容壳，内置 Node.js for Mobile 运行时，把同一份 `server/` 打包成 `main.js` 放进 APK，在手机上以 `127.0.0.1:8787` 本机运行，再用 WebView 打开同一套 `web/` 前端。手机端不复制业务逻辑，也可以连接桌面部署的同一个后端。
 
 ```bash
-cd android
-./gradlew :app:assembleRelease
+# 1) 安装 Android NDK 24.0.8215888 与 CMake 3.22.1（首次）
+# 2) 构建 Android 壳 APK（自动打包 Node 后端、前端与 nodejs-mobile 运行时）
+npm run android:apk
 ```
 
-首次打开直接使用 App 内的账号密码登录；遇到验证码、滑块或手机验证时，App 会弹出内嵌 WebView 完成验证后继续。源码和说明见 [android/README.md](./android/README.md)。
+首次打开 App 会自动启动本地 Node 后端并加载工作台；数据保存在 App 私有目录（`filesDir/node-data`），不需要电脑。源码说明见 [android/README.md](./android/README.md)。
 
 ### 数据与凭据位置
 
@@ -149,7 +150,7 @@ data/
   study.db-wal/shm SQLite WAL
 ```
 
-- 桌面版数据只存在项目本机 `data/`，默认监听 `127.0.0.1:8787`；Android 版数据存在 App 私有 SQLite/Keystore，不依赖桌面后端。
+- 桌面版数据只存在项目本机 `data/`，默认监听 `127.0.0.1:8787`；Android 壳在手机内部运行同一 Node 后端，数据在 App 私有目录 `filesDir/node-data`，不依赖电脑。
 - 学习通密码只用于登录与续期；保存时与 Cookie/密钥一起放在 `vault.enc`，不写日志，不从接口返回原文。
 - 设置页只会显示“是否已配置”，不会回显密钥。
 - 推荐用“扫码登录”：用学习通 App 扫一扫并在手机上点击确认即可，无需在本地输入密码。
@@ -194,7 +195,7 @@ web/
     pages/               Today / Tasks / Calendar / Courses / Automation / Settings / Connect
     components/          Layout、TaskRow、TaskDrawer、NewTaskModal
     styles.css           课序的纸面工作台视觉系统（支持深色与移动端）
-android/                 Android 独立应用（Kotlin 后端 + Jetpack Compose）
+android/                 Android 兼容壳（nodejs-mobile 内嵌 Node 后端 + WebView）
 .github/workflows/ci.yml 类型检查、单测与构建 CI
 ```
 

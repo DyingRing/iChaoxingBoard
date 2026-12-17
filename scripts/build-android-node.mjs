@@ -1,0 +1,56 @@
+#!/usr/bin/env node
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const outDir = path.join(root, 'android', 'app', 'src', 'main', 'assets', 'nodejs-project');
+fs.rmSync(outDir, { recursive: true, force: true });
+fs.mkdirSync(outDir, { recursive: true });
+
+await build({
+  entryPoints: [path.join(root, 'server', 'src', 'index.ts')],
+  bundle: true,
+  platform: 'node',
+  format: 'esm',
+  target: 'node18',
+  mainFields: ['module', 'main'],
+  banner: {
+    js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);",
+  },
+  define: {
+    __dirname: '"/"',
+    __filename: '""',
+  },
+  outfile: path.join(outDir, 'main.js'),
+  logLevel: 'info',
+});
+
+fs.copyFileSync(
+  path.join(root, 'node_modules', 'sql.js', 'dist', 'sql-wasm.wasm'),
+  path.join(outDir, 'sql-wasm.wasm'),
+);
+
+const fontDataDir = path.join(outDir, 'data');
+fs.mkdirSync(fontDataDir, { recursive: true });
+fs.copyFileSync(
+  path.join(root, 'server', 'src', 'chaoxing', 'data', 'font_map_table.json'),
+  path.join(fontDataDir, 'font_map_table.json'),
+);
+
+fs.cpSync(path.join(root, 'web', 'dist'), path.join(outDir, 'web'), { recursive: true });
+
+fs.writeFileSync(path.join(outDir, 'package.json'), JSON.stringify({
+  name: 'ichaoxingboard-mobile-node',
+  private: true,
+  type: 'module',
+  main: 'main.js',
+}, null, 2));
+
+const size = fs.readdirSync(outDir).reduce((sum, name) => {
+  const p = path.join(outDir, name);
+  const s = fs.statSync(p);
+  return sum + (s.isDirectory() ? 0 : s.size);
+}, 0);
+console.log(`Android Node bundle written to ${path.relative(root, outDir)} (${(size / 1024 / 1024).toFixed(2)} MB top-level files)`);

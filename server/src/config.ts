@@ -1,9 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-export const ROOT_DIR = path.resolve(import.meta.dirname, '..', '..');
+const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
+export const ROOT_DIR = path.resolve(MODULE_DIR, '..', '..');
 export const SERVER_DIR = path.join(ROOT_DIR, 'server');
-export const WEB_DIST = path.join(ROOT_DIR, 'web', 'dist');
+export const WEB_DIST = process.env.STUDY_WEB_DIST
+  ? path.resolve(process.env.STUDY_WEB_DIST)
+  : path.join(ROOT_DIR, 'web', 'dist');
 export const DATA_DIR = process.env.STUDY_DATA_DIR
   ? path.resolve(process.env.STUDY_DATA_DIR)
   : path.join(ROOT_DIR, 'data');

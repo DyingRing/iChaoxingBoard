@@ -1,0 +1,8 @@
+<resources>
+    <style name="Theme.iChaoxingBoard" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#F6F4EE</item>
+        <item name="android:statusBarColor">#F6F4EE</item>
+        <item name="android:navigationBarColor">#FFFDF9</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+</resources>

@@ -13,3 +13,12 @@ coverage/
 *.bak
 .idea/
 .vscode/
+
+# Android shell build artifacts and local signing material
+android/.gradle/
+android/app/build/
+android/build/
+android/local.properties
+android/local-signing/
+android/*.iml
+android/**/*.iml

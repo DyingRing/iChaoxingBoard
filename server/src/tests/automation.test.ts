@@ -264,3 +264,42 @@ test('测验解析：新版 .aiArea > .TiMu.newTiMu 结构无 singleQuesId 时�
   assert.equal(parsed.questions[0].options.length, 3);
   assert.match(parsed.questions[0].options.join(' '), /7/);
 });
+
+test('测验解析：阅读理解共用题干展开为多小题且共用题干拼在前缀', () => {
+  const html = `<form id="form1">
+    <div class="questionLi">
+      <h3 class="mark_name">（阅读理解）阅读下面短文，回答 1-2 题。</h3>
+      <div class="mark_read">
+        <div class="mark_item" data="read-1">
+          <h3 class="mark_name">(1) <span class="newZy_TItle">(单选题)</span> 文中作者的态度是？</h3>
+          <ul class="mark_letter">
+            <li>A、支持</li><li>B、反对</li><li>C、中立</li>
+          </ul>
+          <input type="hidden" name="answerread-1" value="" />
+        </div>
+        <div class="mark_item" data="read-2">
+          <h3 class="mark_name">(2) <span class="newZy_TItle">(多选题)</span> 下列哪些是文中提到的证据？</h3>
+          <ul class="mark_letter">
+            <li>A、数据统计</li><li>B、专家访谈</li><li>C、网络传言</li>
+          </ul>
+          <input type="hidden" name="answerread-2" value="" />
+        </div>
+      </div>
+    </div>
+    <input type="hidden" name="courseId" value="c1" />
+  </form>`;
+  const parsed = parseQuizQuestions(html);
+  assert.equal(parsed.questions.length, 2);
+  assert.deepEqual(parsed.questions.map((q) => q.id), ['read-1', 'read-2']);
+  assert.equal(parsed.questions[0].type, 'single');
+  assert.equal(parsed.questions[1].type, 'multiple');
+  // 共用题干必须出现在每个小题题干里，否则小题脱离上下文无法作答。
+  assert.match(parsed.questions[0].title, /阅读下面短文/);
+  assert.match(parsed.questions[1].title, /阅读下面短文/);
+  // 题号前缀与「(单选题)」标签不应重复出现在题干开头。
+  assert.doesNotMatch(parsed.questions[0].title, /^（阅读理解）/);
+  assert.equal(parsed.questions[0].options.length, 3);
+  assert.equal(parsed.answers.answertype_read_1 ?? parsed.answers['answertyperead-1'], '0');
+  assert.equal(parsed.answers['answertyperead-2'], '1');
+  assert.equal(parsed.answers['answerread-1'], '');
+});

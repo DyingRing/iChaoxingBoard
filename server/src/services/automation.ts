@@ -196,8 +196,49 @@ export function parseQuizQuestions(html: string): { form: Record<string, string>
   if (!nodes.length) {
     nodes = form.find('div.TiMu').filter((_, el) => $(el).find('.Zy_TItle').length > 0) as ReturnType<typeof form.find>;
   }
+  // 阅读理解/共用题干页面用 .questionLi 承载，外层没有 .TiMu/.Zy_TItle。
+  if (!nodes.length) {
+    nodes = form.find('div.questionLi, .questionLi') as ReturnType<typeof form.find>;
+  }
   nodes.each((_, el) => {
     const node = $(el);
+    // 阅读理解/共用题干类复合题：外层只放共用题干，真正小题在 .mark_read > .mark_item。
+    // 不展开会把多个小题压成一道，答案也只落到第一个小题上。
+    const readingItems = node.find('.mark_read > .mark_item').length
+      ? node.find('.mark_read > .mark_item')
+      : node.find('.mark_read .mark_item');
+    if (readingItems.length > 0) {
+      const sharedStemEl = node.find('.mark_name').first();
+      const sharedStem = decode(cleanText(sharedStemEl.text()))
+        .replace(/^\s*[［\[（【(]\s*阅读理解\s*题?\s*[］\]）】)]\s*/, '');
+      const sharedImages = extractImageUrls($, sharedStemEl);
+      readingItems.each((subIndex, subEl) => {
+        const subNode = $(subEl);
+        const stemEl = subNode.find('.mark_name').first().length ? subNode.find('.mark_name').first() : subNode;
+        const subLabel = decode(cleanText(subNode.find('.newZy_TItle, .colorShallow').first().text()));
+        const subStem = decode(cleanText(stemEl.text())).replace(/^\s*[（(]\s*\d{1,3}\s*[)）]\s*/, '');
+        const answerInput = subNode.find('input[name*="answer"], input[id*="answer"]').first();
+        const rawName = String(answerInput.attr('name') || answerInput.attr('id') || '');
+        const id = String(subNode.attr('data') || rawName.replace(/^answer/, '') || `${node.attr('data') || 'reading'}-${subIndex + 1}`);
+        if (!id) return;
+        const options: string[] = [];
+        subNode.find('ul li').each((__, li) => {
+          const liNode = $(li);
+          const text = decode(cleanText(liNode.attr('aria-label') || liNode.text()));
+          if (text) options.push(text);
+          for (const imageUrl of extractImageUrls($, liNode)) sharedImages.push(imageUrl);
+        });
+        options.sort();
+        const title = [sharedStem, subStem].filter(Boolean).join(' ') || `第 ${questions.length + 1} 题（图片题）`;
+        const type = detectType(subLabel || title, String(subNode.attr('class') || ''), '');
+        const typeCode = typeToCode[type] || '';
+        const images = [...new Set(sharedImages)];
+        questions.push({ id, type, title, options, ...(images.length ? { images: images.slice(0, 8) } : {}) });
+        if (typeCode) answers[`answertype${id}`] = typeCode;
+        if (!(`answer${id}` in answers)) answers[`answer${id}`] = '';
+      });
+      return;
+    }
     const isNewLayout = node.hasClass('TiMu');
     const id = node.attr('data') || node.find('.TiMu').attr('data') || '';
     let typeCode = isNewLayout ? '' : (node.find('div.TiMu').attr('data') || '');

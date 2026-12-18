@@ -55,13 +55,14 @@ Playwright 真实浏览器兜底、字体混淆解码、四级答题链路、掉
 | 待办日程聚合 | `services/agenda.ts` + `GET /api/agenda` | `tests/agenda.test.ts` |
 | 安全重试与限流退避（`Retry-After`、POST 不重试） | `chaoxing/retry.ts`、`chaoxing/client.ts` | `tests/retry.test.ts` |
 | 新版 `.aiArea` 章节测验结构兼容 | `services/automation.ts#parseQuizQuestions` | `tests/automation.test.ts` |
+| 复合题展开（阅读理解共用题干 + 多小题） | `services/automation.ts#parseQuizQuestions` | `tests/automation.test.ts` |
 
 ## 三、待落地（按价值排序）
 
 1. **学期上下文**：显式学期列表与当前学期，课程/任务按学期隔离。
 2. **已批阅详情**：统一“我的答案 / 正确答案 / 解析 / 得分”模型，供成绩页与错题回顾。
 3. **手机端 `/work/phone/work`**：`.Py-mian1` 结构解析。
-4. **复合题展开**：阅读理解共用题干、共用选项、选词填空多空 → 多小题。
+4. **共用选项与选词填空多空**：阅读理解共用题干已支持，剩余共用选项组与多空填空。
 5. **iframe 承载页面**：服务端直连 iframe 的 src，不依赖浏览器端 postMessage。
 6. **任务点级重试与断点续跑**：失败批次单独重跑，避免整章重来。
 7. **服务端状态复核通用化**：`isPassed` / 进度页回查作为统一出口。

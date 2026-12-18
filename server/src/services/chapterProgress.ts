@@ -56,3 +56,30 @@ export function describeChapterSummary(summary: ChapterSummary): string {
   }
   return `${summary.failed} 个任务点失败可重试：${summary.retryable.map((item) => item.label).join('；')}`;
 }
+
+export interface ChapterPointJob {
+  key: string;
+  label: string;
+}
+
+export interface ChapterPointPlan extends ChapterPointJob {
+  /** true 表示上次已成功，本次可跳过。 */
+  skip: boolean;
+}
+
+/**
+ * 断点续跑计划：
+ * - 章节已被学习通标记完成 → 全部跳过。
+ * - 否则只跳过上次记录为 done 的任务点。
+ * - 如果按记录会全部跳过、但章节仍未完成，说明记录已过期 → 全部重跑，避免“假完成”。
+ */
+export function planChapterPoints(
+  jobs: ChapterPointJob[],
+  previous: Record<string, string | undefined>,
+  chapterCompleted: boolean,
+): ChapterPointPlan[] {
+  if (chapterCompleted) return jobs.map((job) => ({ ...job, skip: true }));
+  const plan = jobs.map((job) => ({ ...job, skip: previous[job.key] === 'done' }));
+  if (plan.length > 0 && plan.every((item) => item.skip)) return jobs.map((job) => ({ ...job, skip: false }));
+  return plan;
+}

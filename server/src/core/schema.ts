@@ -131,6 +131,17 @@ export function initializeDatabase(db: any): void {
       finished_at TEXT
     );
 
+    CREATE TABLE IF NOT EXISTS chapter_points (
+      task_id TEXT NOT NULL,
+      point_key TEXT NOT NULL,
+      label TEXT DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'pending',
+      message TEXT DEFAULT '',
+      attempts INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (task_id, point_key)
+    );
+
     CREATE TABLE IF NOT EXISTS notifications (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       level TEXT NOT NULL DEFAULT 'info',

@@ -84,6 +84,8 @@ Android 侧只有壳：`NodeService`（前台服务）通过 JNI 调用 `node::S
 
 章节任务按类型分派：`video` / `audio` / `document` / `read` / `live` / `work`（章节测验）。未知类型直接转人工，不做猜测。
 
+`services/chapterResume.ts` 持久化任务点状态（表 `chapter_points`）：重试时跳过已成功项，整章仍显示未完成则视为记录过期、全部重跑，章节确认完成后清理。
+
 `services/chapterProgress.ts` 汇总任务点结果（`done` / `awaiting` / `manual` / `failed`）：单个任务点失败不再中断整章，结尾把“可自动重试”与“需人工”分开说明；`failed` 对应队列 `failed` 状态，`manual` 对应 `manual_required`，`awaiting` 对应 `awaiting_submit`。
 
 ## 题型识别

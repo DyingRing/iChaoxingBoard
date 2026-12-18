@@ -18,7 +18,8 @@ import { reviewDraftWithPro } from './ai/review.ts';
 import { answerQuestion, normalizeAnswer } from './ai/answer.ts';
 import { extractImageUrls } from '../chaoxing/images.ts';
 import { ManualRequired, AwaitingSubmit } from './errors.ts';
-import { chapterOutcome, describeChapterSummary, summarizeChapterPoints, type ChapterPointResult } from './chapterProgress.ts';
+import { chapterOutcome, describeChapterSummary, planChapterPoints, summarizeChapterPoints, type ChapterPointResult } from './chapterProgress.ts';
+import { clearPointStates, loadPointStates, savePointState } from './chapterResume.ts';
 import { processExam } from './exam.ts';
 export { askAi, reviewDraftWithPro };
 
@@ -770,11 +771,28 @@ async function runChapterJob(job: AutomationJob, client: ChaoxingClient): Promis
     throw new ManualRequired('无附件章节调用 studentstudyAjax 后学习通仍未标记完成，请稍后重试');
   }
   appendLog(job.id, `发现 ${jobs.length} 个待处理任务点`);
+  // 断点续跑：上次成功的任务点直接跳过；若记录显示全部成功但章节仍未完成，则视为过期全部重跑。
+  const previousStates = loadPointStates(task.id);
+  const planned = planChapterPoints(
+    jobs.map((item) => ({ key: String(item.jobid || `${item.type}:${item.name}`), label: `${item.type} · ${item.name}` })),
+    previousStates,
+    false,
+  );
+  const skipped = planned.filter((item) => item.skip).length;
+  if (skipped > 0) appendLog(job.id, `断点续跑：跳过 ${skipped} 个上次已成功的任务点`);
   let processed = 0;
   const results: ChapterPointResult[] = [];
   for (const chapterJob of jobs) {
     const label = `${chapterJob.type} · ${chapterJob.name}`;
     const key = String(chapterJob.jobid || `${chapterJob.type}:${chapterJob.name}`);
+    const plan = planned.find((item) => item.key === key);
+    if (plan?.skip) {
+      results.push({ key, label, outcome: 'done' });
+      savePointState(task.id, { key, label, outcome: 'done' });
+      processed++;
+      jobProgress(job.id, 15 + Math.round((processed / jobs.length) * 75));
+      continue;
+    }
     appendLog(job.id, `开始处理 ${label}`);
     try {
       if (chapterJob.type === 'video' || chapterJob.type === 'audio') {
@@ -797,13 +815,16 @@ async function runChapterJob(job: AutomationJob, client: ChaoxingClient): Promis
       if (error instanceof AuthError) throw error;
       if (error instanceof ManualRequired) {
         results.push({ key, label, outcome: 'manual', message: error.message });
+        savePointState(task.id, { key, label, outcome: 'manual', message: error.message });
         appendLog(job.id, `转人工：${label} — ${error.message}`);
       } else if (error instanceof AwaitingSubmit) {
         results.push({ key, label, outcome: 'awaiting', message: error.message });
+        savePointState(task.id, { key, label, outcome: 'awaiting', message: error.message });
         appendLog(job.id, `等待手动提交：${label} — ${error.message}`);
       } else {
         // 单个任务点失败不再中断整章：记录后继续，失败项在结尾给出可重试提示。
         results.push({ key, label, outcome: 'failed', message: (error as Error).message });
+        savePointState(task.id, { key, label, outcome: 'failed', message: (error as Error).message });
         appendLog(job.id, `失败（可重试）：${label} — ${(error as Error).message}`);
       }
       processed++;
@@ -815,6 +836,7 @@ async function runChapterJob(job: AutomationJob, client: ChaoxingClient): Promis
   const point = points.find((p) => p.id === pointId);
   if (point?.completed) {
     appendLog(job.id, '学习通已确认章节完成');
+    clearPointStates(task.id);
     return;
   }
   const summary = summarizeChapterPoints(results);

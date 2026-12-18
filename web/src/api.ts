@@ -1,3 +1,5 @@
+export const AUTH_REQUIRED_EVENT = 'study-auth-required';
+
 export class ApiError extends Error {
   status: number;
   constructor(message: string, status: number) { super(message); this.name = 'ApiError'; this.status = status; }
@@ -12,7 +14,13 @@ export async function api<T>(path: string, options: { method?: string; body?: un
   });
   let data: any = null;
   try { data = await res.json(); } catch { /* ignore */ }
-  if (!res.ok) throw new ApiError(data?.error || `请求失败（HTTP ${res.status}）`, res.status);
+  if (!res.ok) {
+    const message = data?.error || `请求失败（HTTP ${res.status}）`;
+    if (res.status === 401 && !path.startsWith('/account')) {
+      window.dispatchEvent(new CustomEvent(AUTH_REQUIRED_EVENT, { detail: { message } }));
+    }
+    throw new ApiError(message, res.status);
+  }
   return data as T;
 }
 

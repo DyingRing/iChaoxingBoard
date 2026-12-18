@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   CalendarClock, Check, ClipboardCheck, Cpu, ExternalLink, LoaderCircle, Pin, Sparkles, X, EyeOff,
 } from 'lucide-react';
@@ -58,7 +59,7 @@ export default function TaskDrawer({ taskId, onClose }: { taskId: string; onClos
     finally { setTraceLoading(null); }
   };
 
-  return (
+  return createPortal(
     <div className="overlay" onClick={onClose} role="presentation">
       <aside className="drawer" onClick={(e) => e.stopPropagation()} aria-label="任务详情">
         <div className="drawer-head">
@@ -192,7 +193,8 @@ export default function TaskDrawer({ taskId, onClose }: { taskId: string; onClos
           </div>
         )}
       </aside>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

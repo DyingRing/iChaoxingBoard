@@ -911,3 +911,12 @@ body { overflow-x: clip; }
   .settings-panel { padding: 15px 13px; }
   .info-banner { flex-direction: column; gap: 6px; }
 }
+
+/* ===================== v2 mobile calendar / drawer fixes ===================== */
+.calendar-agenda { scroll-margin-top: 68px; }
+.overlay { height: 100dvh; }
+.drawer { height: 100dvh; max-height: 100dvh; }
+.drawer-body { overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+@media (max-width: 960px) {
+  .calendar-agenda { scroll-margin-top: 62px; }
+}

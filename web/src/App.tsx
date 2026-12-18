@@ -10,7 +10,7 @@ import CourseDetailPage from './pages/CourseDetailPage';
 import AutomationPage from './pages/AutomationPage';
 import SettingsPage from './pages/SettingsPage';
 import { AppContext, type ToastKind } from './context';
-import { get, post } from './api';
+import { AUTH_REQUIRED_EVENT, get, post } from './api';
 
 interface ToastItem { id: number; message: string; kind: ToastKind; }
 
@@ -41,6 +41,29 @@ export default function App() {
 
   useEffect(() => { void loadAccount(); }, [loadAccount]);
 
+  // 后台同步发现 Cookie 失效时会标记服务端登录状态；轮询账号状态以自动弹出连接页，
+  // 不要求用户手动点“退出绑定”。
+  useEffect(() => {
+    if (!account?.bound) return;
+    let stopped = false;
+    const check = async () => {
+      try {
+        const data = await get<{ bound: boolean }>('/account');
+        if (!stopped && !data.bound) setAccount({ bound: false, username: '' });
+      } catch { /* 网络短暂失败不强制退出 */ }
+    };
+    const timer = window.setInterval(() => { void check(); }, 12_000);
+    const onFocus = () => { void check(); };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onFocus);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onFocus);
+    };
+  }, [account?.bound]);
+
   const bump = useCallback(() => setRefreshKey((k) => k + 1), []);
 
   const toast = useCallback((message: string, kind: ToastKind = 'info') => {
@@ -59,7 +82,13 @@ export default function App() {
       for (let i = 0; i < 90; i++) {
         const status = await get<any>('/sync/status');
         if (!status.inFlight && status.latest) {
-          if (status.latest.status === 'failed') toast(`同步失败：${status.latest.error || '请稍后再试'}`, 'error');
+          if (status.latest.status === 'failed') {
+            const message = String(status.latest.error || '请稍后再试');
+            if (/登录|重新登录|Cookie 已过期|尚未绑定|会话/.test(message)) {
+              setAccount({ bound: false, username: '' });
+              toast('学习通登录已过期，请重新扫码或登录', 'error');
+            } else toast(`同步失败：${message}`, 'error');
+          }
           else toast(`同步完成：${status.latest.stats?.tasks?.total ?? 0} 项待办${status.latest.stats?.warnings?.length ? `，${status.latest.stats.warnings.length} 条提示` : ''}`, 'success');
           bump();
           return;
@@ -73,6 +102,16 @@ export default function App() {
       setSyncing(false);
     }
   }, [bump, syncing, toast]);
+
+  useEffect(() => {
+    const onAuthRequired = (event: Event) => {
+      const message = (event as CustomEvent<{ message?: string }>).detail?.message || '学习通登录已过期，请重新扫码或登录';
+      setAccount({ bound: false, username: '' });
+      toast(message, 'error');
+    };
+    window.addEventListener(AUTH_REQUIRED_EVENT, onAuthRequired);
+    return () => window.removeEventListener(AUTH_REQUIRED_EVENT, onAuthRequired);
+  }, [toast]);
 
   const ctx = useMemo(() => ({
     refreshKey, bump, toast, syncNow, syncing,

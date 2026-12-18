@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import dayjs from 'dayjs';
 import {
@@ -38,6 +38,7 @@ export default function CalendarPage() {
   const [blockStart, setBlockStart] = useState(`${today}T19:30`);
   const [blockEnd, setBlockEnd] = useState(`${today}T20:15`);
   const [blockBusy, setBlockBusy] = useState(false);
+  const agendaRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async () => {
     setError('');
@@ -97,6 +98,14 @@ export default function CalendarPage() {
     setSelected(key);
     const m = key.slice(0, 7);
     if (m !== month) setMonth(m);
+    // 手机/WebView 上议程在月历下方：选中含考试/任务/课程/时段的日期后自动滚到议程，
+    // 避免用户以为点击后界面空白，必须再上滑才看到详情。
+    if (typeof window !== 'undefined' && window.matchMedia('(max-width: 960px)').matches) {
+      const hasContent = tasksOnDate(key).length > 0 || blocksOnDate(key).length > 0 || lessonsForDate(key).length > 0;
+      if (hasContent) {
+        window.setTimeout(() => agendaRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 90);
+      }
+    }
   };
 
   const shiftMonth = (delta: number) => {
@@ -196,7 +205,7 @@ export default function CalendarPage() {
           </div>
         </section>
 
-        <div className="stack">
+        <div className="stack calendar-agenda" ref={agendaRef}>
           <section className="panel">
             <div className="panel-head">
               <div>

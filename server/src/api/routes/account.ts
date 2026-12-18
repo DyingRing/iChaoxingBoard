@@ -42,6 +42,7 @@ router.delete('/account/qrcode/:id', (req, res) => {
 router.post('/account/logout', (_req, res) => {
   vault.delete('chaoxingCookies');
   vault.delete('chaoxingAccount');
+  vault.delete('chaoxingAuthExpired');
   logActivity('account', '已退出学习通绑定');
   res.json({ ok: true });
 });

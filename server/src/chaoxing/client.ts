@@ -41,13 +41,18 @@ export class CookieJar {
     }
   }
 
-  addFromResponse(res: Response): void {
+  addFromResponse(res: Response): boolean {
     const raw = typeof res.headers.getSetCookie === 'function' ? res.headers.getSetCookie() : [];
+    let changed = false;
     for (const item of raw) {
       const pair = item.split(';')[0];
       const idx = pair.indexOf('=');
-      if (idx > 0) this.map.set(pair.slice(0, idx).trim(), pair.slice(idx + 1).trim());
+      if (idx <= 0) continue;
+      const name = pair.slice(0, idx).trim();
+      const value = pair.slice(idx + 1).trim();
+      if (name && this.map.get(name) !== value) { this.map.set(name, value); changed = true; }
     }
+    return changed;
   }
 
   header(): string {
@@ -103,11 +108,20 @@ export class ChaoxingClient {
   private minIntervalMs = 320;
   uid: string;
   displayName = '';
+  /** Cookie 被学习通刷新时通知持有者持久化，避免扫码登录会话只停留在内存。 */
+  onCookieChange?: (client: ChaoxingClient) => void;
 
-  constructor(opts: { cookies?: string | Record<string, string>; jar?: CookieJar; minIntervalMs?: number } = {}) {
+  constructor(opts: { cookies?: string | Record<string, string>; jar?: CookieJar; minIntervalMs?: number; onCookieChange?: (client: ChaoxingClient) => void } = {}) {
     this.jar = opts.jar || new CookieJar(opts.cookies || '');
     this.uid = this.jar.get('_uid') || this.jar.get('UID') || '';
     this.minIntervalMs = opts.minIntervalMs ?? 320;
+    this.onCookieChange = opts.onCookieChange;
+  }
+
+  private notifyCookieChange(changed: boolean): void {
+    if (!changed) return;
+    this.uid = this.jar.get('_uid') || this.jar.get('UID') || this.uid;
+    try { this.onCookieChange?.(this); } catch { /* 持久化失败不阻塞请求 */ }
   }
 
   getCookieString(): string { return this.jar.header(); }
@@ -163,7 +177,7 @@ export class ChaoxingClient {
       } catch (error) {
         throw new ChaoxingError(`请求学习通失败：${(error as Error).message}`, { code: 'network' });
       }
-      this.jar.addFromResponse(res);
+      this.notifyCookieChange(this.jar.addFromResponse(res));
       if ([301, 302, 303, 307, 308].includes(res.status)) {
         if (redirect === maxRedirects) {
           return { status: res.status, finalUrl: currentUrl, text: '', headers: res.headers };
@@ -466,7 +480,7 @@ export class ChaoxingClient {
       } catch (error) {
         throw new ChaoxingError(`图片下载失败：${(error as Error).message}`, { code: 'network' });
       }
-      this.jar.addFromResponse(res);
+      this.notifyCookieChange(this.jar.addFromResponse(res));
       if ([301, 302, 303, 307, 308].includes(res.status)) {
         const location = res.headers.get('location');
         if (!location) throw new ChaoxingError('图片重定向缺少地址', { status: res.status });

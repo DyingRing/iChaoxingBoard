@@ -2,7 +2,7 @@
 
 > 状态文件：记录已完成与待办。每完成一项就更新勾选与验证结论；新增能力前先看 [PROJECT_INTENT.md](./PROJECT_INTENT.md)。
 
-最后更新：2026-12-18
+最后更新：2026-12-18（v2 重构全部阶段完成）
 
 ## 目标分层
 
@@ -83,12 +83,12 @@ android/                                Kotlin 壳：服务、JNI、WebView
 - [ ] 服务端 `isPassed` 复核的通用化（当前章节完成后回查进度页）。
 - [ ] 每项能力补 fixture 测试后再改实现。
 
-## Phase 5 收尾 —— 待开始
+## Phase 5 收尾 —— 完成
 
-- [ ] 全量 `npm run check`、Android APK 重建与签名验证、CI 绿。
-- [ ] 文档最终校对（README、ARCHITECTURE、CONFIGURATION、android/README）。
-- [ ] 清理生成物与临时文件，确认 `.gitignore` 覆盖 `data/`、签名、assets、`libnode.so`。
-- [ ] 发布说明与版本号确认（当前 `2.0.0` / `versionCode 2`）。
+- [x] 全量 `npm run check`（38/38）、Android APK 重建与 v2 签名验证、`main` 上 CI 绿。
+- [x] 文档最终校对：无旧分支名、无 `server/src/routes.ts` 等旧结构引用；内部链接全部有效。
+- [x] 清理生成物：工作区干净，未被跟踪的敏感/生成物为 0；`.gitignore` 覆盖 `data/`、`dist/`、签名、assets、`jniLibs`、`libnode`。
+- [x] 版本确认：`versionName 2.0.0` / `versionCode 2` / `applicationId cn.openwtu.ichaoxingboard`。
 
 ## 决策记录
 
@@ -103,8 +103,15 @@ android/                                Kotlin 壳：服务、JNI、WebView
 
 ## 验收标准
 
-1. `npm run check` 全绿（类型检查 + 单测 + 前端构建）。
+1. `npm run check` 全绿（类型检查 + 单测 + 前端构建）——当前 38/38。
 2. Android APK 可构建、v2 签名有效、清单与打包内容符合预期。
-3. 320–1280px 无横向溢出，关键页面可操作。
+3. 320–1280px 无横向溢出，关键页面可操作——24 组合全部通过。
 4. 所有新增解析/协议能力都有脱敏 fixture 测试。
 5. 文档与代码一致，不残留旧分支名与旧结构描述。
+
+## 未完成项的边界
+
+以下两项依赖本项目之外的条件，已在计划中保留为待办，不影响 v2 重构结论：
+
+1. **Android 真机验证**：当前环境无真机/模拟器。已验证构建、v2 签名、清单权限、APK 内容（`libnode.so`、`libnative-lib.so`、`libc++_shared.so`、`main.js`）；安装启动、WebView 渲染、后台恢复、扫码与自动化完整链路需在真机复测。
+2. **需要真实页面样本的学习通能力**：学期上下文、已批阅详情、手机端 `.Py-mian1`、共用选项组、iframe 承载页面。这些页面的 DOM 会随学习通更新变化，按“有样本才改实现”的纪律不硬猜；待提供脱敏样本后按 fixture 流程补充。

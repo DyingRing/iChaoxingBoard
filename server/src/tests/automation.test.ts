@@ -183,3 +183,60 @@ test('同一任务只保留最新一条需要人工记录', async () => {
   assert.equal(get<any>('SELECT status FROM automation_jobs WHERE id = ?', older)?.status, 'superseded');
   assert.equal(get<any>('SELECT status FROM automation_jobs WHERE id = ?', latest)?.status, 'manual_required');
 });
+
+test('统一题型分类：支持填空题、简答题、论述题、计算题与编程题同义词', async () => {
+  const { classifyQuestionType } = await import('../chaoxing/parsers.ts');
+  assert.equal(classifyQuestionType('【单选题】'), 'single');
+  assert.equal(classifyQuestionType('单项选择题'), 'single');
+  assert.equal(classifyQuestionType('多选题'), 'multiple');
+  assert.equal(classifyQuestionType('判断题'), 'judgement');
+  assert.equal(classifyQuestionType('选词填空'), 'completion');
+  assert.equal(classifyQuestionType('完形填空'), 'completion');
+  assert.equal(classifyQuestionType('名词解释'), 'shortanswer');
+  assert.equal(classifyQuestionType('计算题'), 'shortanswer');
+  assert.equal(classifyQuestionType('编程题'), 'shortanswer');
+  assert.equal(classifyQuestionType('材料分析题'), 'shortanswer');
+  assert.equal(classifyQuestionType('未知 label', '2'), 'completion');
+  assert.equal(classifyQuestionType('未知 label', '4'), 'shortanswer');
+  assert.equal(classifyQuestionType('未知 label', '99'), 'unknown');
+});
+
+test('独立逐题作业：解析填空题与简答题文本答案并校验', async () => {
+  const { isValidHomeworkAnswer } = await import('../services/automation.ts');
+  const fillHtml = `<form id="submitTest">
+    <input id="questionDataType" value="2" />
+    <input id="questionId" value="fill-1" />
+    <input id="index" value="0" />
+    <input id="courseId" value="c1" /><input id="classId" value="cl1" />
+    <input id="workRelationId" value="w1" /><input id="workRelationAnswerId" value="a1" />
+    <input id="knowledgeid" value="k1" /><input id="enc" value="enc" />
+    <div class="spancard"><b>1 / 2</b></div>
+    <div class="timuStyle">【填空题】函数 y = x^2 在 x=1 处的导数为____。</div>
+    <input class="answerInput" name="answerfill-1" value="2" />
+  </form>`;
+  const fill = parseHomeworkPage(fillHtml);
+  assert.equal(fill.qtype, 'completion');
+  assert.equal(fill.options.length, 0);
+  assert.equal(fill.answerField, 'answerfill-1');
+  assert.equal(fill.savedAnswer, '2');
+  assert.equal(isValidHomeworkAnswer(fill.qtype, '2'), true);
+  assert.equal(isValidHomeworkAnswer(fill.qtype, ''), false);
+
+  const shortHtml = `<form id="submitTest">
+    <input id="questionDataType" value="4" />
+    <input id="questionId" value="short-1" />
+    <input id="index" value="1" />
+    <input id="courseId" value="c1" /><input id="classId" value="cl1" />
+    <input id="workRelationId" value="w1" /><input id="workRelationAnswerId" value="a2" />
+    <input id="knowledgeid" value="k1" /><input id="enc" value="enc" />
+    <div class="spancard"><b>2 / 2</b></div>
+    <div class="timuStyle">【简答题】简述算法的有穷性。</div>
+    <textarea class="answerInput" name="answershort-1">算法必须在有限步骤内结束。</textarea>
+  </form>`;
+  const short = parseHomeworkPage(shortHtml);
+  assert.equal(short.qtype, 'shortanswer');
+  assert.equal(short.total, 2);
+  assert.match(short.savedAnswer, /有限步骤/);
+  assert.equal(normalizeObjectiveAnswer('算法必须有限步结束', short), '算法必须有限步结束');
+  assert.equal(isValidHomeworkAnswer(short.qtype, '答案'), true);
+});

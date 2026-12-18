@@ -94,3 +94,10 @@
 - [ ] 为每个候选能力记录具体 endpoint / 参数 / 页面 HTML 路径与测试样本。
 - [ ] 对照上述仓库更新 `client.ts` / `parsers.ts` 中的旧 endpoint 和淘汰字段。
 - [ ] 建立 `server/src/tests/fixtures/` 脱敏 HTML 样本库。
+
+
+## 已落地（v2 Phase 4 第一批）
+
+- 统一题型分类：`server/src/chaoxing/parsers.ts#classifyQuestionType`，支持单选/多选/判断/填空/简答/论述/名词解释/计算/程序/材料分析等标签与 type code；测验、考试、逐题作业共用。
+- 独立逐题作业：`parseHomeworkPage` 支持 `completion` / `shortanswer`，不强制要求选项；`processHomework`、`checkHomeworkDraft`、`submitHomeworkDraft` 使用 `isValidHomeworkAnswer` 校验文本答案；`normalizeAnswer` 对文本题透传。
+- 测试：`server/src/tests/automation.test.ts` 新增题型同义词与填空/简答 fixture，当前 27/27 通过。

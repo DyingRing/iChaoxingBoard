@@ -2,7 +2,7 @@ import * as cheerio from 'cheerio';
 import { get } from '../db.ts';
 import type { CourseRow, TaskRow } from '../types.ts';
 import type { ChaoxingClient } from '../chaoxing/client.ts';
-import { cleanText } from '../chaoxing/parsers.ts';
+import { classifyQuestionType, cleanText } from '../chaoxing/parsers.ts';
 import { decodeFontText } from '../chaoxing/fontDecoder.ts';
 import { extractImageUrls } from '../chaoxing/images.ts';
 import { vault } from '../vault.ts';
@@ -118,10 +118,9 @@ export function parseExamQuestionPage(html: string, pageUrl: string): ExamQuesti
 
 export function examQuestionType(page: ExamQuestionPage): AiQuestionType {
   const values = page.options.map((option) => option.value.toLowerCase());
-  if (/多选/.test(page.typeName) || page.qtypeCode === '1') return 'multiple';
-  if (/判断/.test(page.typeName) || page.qtypeCode === '3' || values.includes('true') || values.includes('false')) return 'judgement';
-  if (/填空/.test(page.typeName) || page.qtypeCode === '2') return 'completion';
-  if (/简答|问答|论述|主观/.test(page.typeName) || page.qtypeCode === '4') return 'shortanswer';
+  const detected = classifyQuestionType(page.typeName, page.qtypeCode);
+  if (detected !== 'unknown') return detected;
+  if (values.includes('true') || values.includes('false')) return 'judgement';
   return 'single';
 }
 

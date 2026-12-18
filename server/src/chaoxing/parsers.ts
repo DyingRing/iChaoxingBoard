@@ -49,6 +49,26 @@ export function parseDeadline(text: string, now = new Date()): string | null {
   return pool.sort((a, b) => (a.iso < b.iso ? 1 : -1))[0]?.iso ?? null;
 }
 
+
+export type QuestionType = 'single' | 'multiple' | 'judgement' | 'completion' | 'shortanswer' | 'unknown';
+
+/** 统一识别学习通各页面/题型标签，避免每个模块各自写一套同义词判断。 */
+export function classifyQuestionType(label: string, code?: string | number): QuestionType {
+  const text = cleanText(label);
+  if (/多选|多项选择/.test(text)) return 'multiple';
+  if (/单选|单项选择/.test(text)) return 'single';
+  if (/判断/.test(text)) return 'judgement';
+  if (/填空|选词填空|完形填空/.test(text)) return 'completion';
+  if (/简答|问答|论述|名词解释|计算题|计算分析|编程题|程序题|材料分析|案例分析|主观/.test(text)) return 'shortanswer';
+  const value = String(code ?? '').trim().toLowerCase();
+  if (value === '0' || value === 'single') return 'single';
+  if (value === '1' || value === 'multiple') return 'multiple';
+  if (value === '2' || value === 'completion') return 'completion';
+  if (value === '3' || value === 'judgement') return 'judgement';
+  if (value === '4' || value === 'shortanswer') return 'shortanswer';
+  return 'unknown';
+}
+
 export interface ParsedCourse {
   courseId: string;
   classId: string;

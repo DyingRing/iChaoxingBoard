@@ -4,7 +4,7 @@ import type { CourseRow, TaskRow } from '../types.ts';
 import { getChaoxingClient } from './session.ts';
 import { ChaoxingClient } from '../chaoxing/client.ts';
 import type { ChapterJob, ParsedCourse } from '../chaoxing/parsers.ts';
-import { cleanText, parseDeadline } from '../chaoxing/parsers.ts';
+import { classifyQuestionType, cleanText, parseDeadline } from '../chaoxing/parsers.ts';
 import { decodeFontText } from '../chaoxing/fontDecoder.ts';
 import * as cheerio from 'cheerio';
 import { vault } from '../vault.ts';
@@ -183,11 +183,8 @@ export function parseQuizQuestions(html: string): { form: Record<string, string>
   const typeMap: Record<string, ParsedQuestion['type']> = { '0': 'single', '1': 'multiple', '2': 'completion', '3': 'judgement', '4': 'shortanswer' };
   const typeToCode: Record<string, string> = { single: '0', multiple: '1', completion: '2', judgement: '3', shortanswer: '4', unknown: '' };
   const detectType = (label: string, classText: string, code: string): ParsedQuestion['type'] => {
-    if (/多选/.test(label)) return 'multiple';
-    if (/单选/.test(label)) return 'single';
-    if (/判断/.test(label)) return 'judgement';
-    if (/填空/.test(label)) return 'completion';
-    if (/简答|问答|程序题|编程题/.test(label)) return 'shortanswer';
+    const byLabel = classifyQuestionType(label, code);
+    if (byLabel !== 'unknown') return byLabel;
     if (typeMap[code]) return typeMap[code];
     if (/ans-[a-z]+/.test(classText)) return 'single';
     return 'unknown';
@@ -280,7 +277,7 @@ interface HomeworkQuestion {
   index: number;
   total: number;
   qid: string;
-  qtype: 'single' | 'multiple' | 'judgement';
+  qtype: 'single' | 'multiple' | 'judgement' | 'completion' | 'shortanswer';
   title: string;
   images: string[];
   savedAnswer: string;
@@ -300,11 +297,12 @@ export function parseHomeworkPage(html: string): HomeworkQuestion {
   const formEl = $('#submitTest');
   if (!formEl.length) throw new ManualRequired('作业页没有找到作答表单');
   const qtypeCode = String($('#questionDataType').first().attr('value') || '');
-  let qtype: HomeworkQuestion['qtype'];
-  if (qtypeCode === '0') qtype = 'single';
-  else if (qtypeCode === '1') qtype = 'multiple';
-  else if (qtypeCode === '3') qtype = 'judgement';
-  else throw new ManualRequired(`第 ${Number($('#index').first().attr('value') || 0) + 1} 题是暂不支持的题型（type=${qtypeCode || '未知'}），需要人工作答`);
+  const qtypeLabel = cleanText($('.Zy_TItle .newZy_TItle, .Zy_TItle .colorShallow, .questionType').first().text());
+  const detected = classifyQuestionType(qtypeLabel, qtypeCode);
+  if (detected === 'unknown') {
+    throw new ManualRequired(`第 ${Number($('#index').first().attr('value') || 0) + 1} 题是暂不支持的题型（type=${qtypeCode || '未知'}），需要人工作答`);
+  }
+  const qtype = detected;
   const qid = String($('#questionId').first().attr('value') || '');
   const index = Number($('#index').first().attr('value') || 0);
   const countText = cleanText($('.spancard b').first().text());
@@ -333,11 +331,13 @@ export function parseHomeworkPage(html: string): HomeworkQuestion {
     }
     for (const imageUrl of extractImageUrls($, n)) images.push(imageUrl);
   });
-  if (options.length < 2) throw new ManualRequired('未解析到作业选项');
+  const isTextQuestion = qtype === 'completion' || qtype === 'shortanswer';
+  if (!isTextQuestion && options.length < 2) throw new ManualRequired('未解析到作业选项');
   const title = rawTitle || (images.length ? `第 ${index + 1} 题（图片题）` : '');
-  const answerField = String(formEl.find('.answerInput').first().attr('name') || formEl.find('.answerInput').first().attr('id') || '');
+  const answerInput = formEl.find('.answerInput').first();
+  const answerField = String(answerInput.attr('name') || answerInput.attr('id') || '');
   if (!answerField) throw new ManualRequired('未找到当前题的答案字段');
-  const savedAnswer = String(formEl.find('.answerInput').first().attr('value') || '').trim();
+  const savedAnswer = String(answerInput.attr('value') || answerInput.val() || '').trim();
   const form: Record<string, string> = {};
   formEl.find('input[name]').each((_, el) => {
     const name = $(el).attr('name') || '';
@@ -362,6 +362,15 @@ function homeworkNextUrl(work: HomeworkQuestion['work'], index: number): string 
     keyboardDisplayRequiresUserAction: '1',
   });
   return `https://mooc1-api.chaoxing.com/mooc-ans/work/phone/doHomeWork?${qs.toString()}`;
+}
+
+export function isValidHomeworkAnswer(qtype: HomeworkQuestion['qtype'], answer: string): boolean {
+  const value = String(answer ?? '').trim();
+  if (!value) return false;
+  if (qtype === 'judgement') return ['true', 'false'].includes(value);
+  if (qtype === 'multiple') return value.length >= 2;
+  if (qtype === 'single') return value.length === 1;
+  return true;
 }
 
 export function normalizeObjectiveAnswer(answer: string, q: HomeworkQuestion): string {
@@ -402,9 +411,7 @@ async function processHomework(client: ChaoxingClient, task: TaskRow, job: Autom
     if (q.index !== step) throw new ManualRequired(`题目顺序异常：期望第 ${step + 1} 题，页面显示第 ${q.index + 1} 题`);
     appendLog(job.id, `第 ${step + 1}/${q.total} 题：${q.title.slice(0, 40)}`);
     const savedNormalized = q.savedAnswer ? normalizeObjectiveAnswer(q.savedAnswer, q) : '';
-    const savedValid = q.qtype === 'judgement'
-      ? ['true', 'false'].includes(savedNormalized)
-      : q.qtype === 'multiple' ? savedNormalized.length >= 2 : savedNormalized.length === 1;
+    const savedValid = isValidHomeworkAnswer(q.qtype, savedNormalized);
     let answer = savedValid ? savedNormalized : '';
     const expectedMin = q.qtype === 'multiple' ? 2 : 1;
     if (savedValid) {
@@ -421,9 +428,12 @@ async function processHomework(client: ChaoxingClient, task: TaskRow, job: Autom
         appendLog(job.id, `第 ${step + 1} 题是多选题，复核后仍只得到 ${answer || '空'}，可用“检查答案”再次核对`);
       }
     }
-    if (q.qtype === 'multiple' && answer.length === 0) throw new ManualRequired(`第 ${step + 1} 题 AI 答案无法匹配选项（已重试逐项核对多选）`);
-    if (q.qtype === 'single' && answer.length !== 1) throw new ManualRequired(`第 ${step + 1} 题 AI 答案无法匹配选项`);
-    if (q.qtype === 'judgement' && !['true', 'false'].includes(answer)) throw new ManualRequired(`第 ${step + 1} 题 AI 答案无法匹配判断题选项`);
+    if (!isValidHomeworkAnswer(q.qtype, answer)) {
+      if (q.qtype === 'multiple') throw new ManualRequired(`第 ${step + 1} 题 AI 答案无法匹配选项（已重试逐项核对多选）`);
+      if (q.qtype === 'single') throw new ManualRequired(`第 ${step + 1} 题 AI 答案无法匹配选项`);
+      if (q.qtype === 'judgement') throw new ManualRequired(`第 ${step + 1} 题 AI 答案无法匹配判断题选项`);
+      throw new ManualRequired(`第 ${step + 1} 题 AI 未返回有效答案`);
+    }
     const isLast = step === q.total - 1;
     const shouldSubmit = isLast && autoSubmit;
     const tempSave = shouldSubmit ? 'false' : 'true';
@@ -588,10 +598,7 @@ async function submitHomeworkDraft(client: ChaoxingClient, task: TaskRow, job: A
   for (let step = 0; step < first.total; step++) {
     if (q.index !== step) throw new ManualRequired(`提交草稿顺序异常：期望第 ${step + 1} 题，页面显示第 ${q.index + 1} 题`);
     const saved = q.savedAnswer ? normalizeObjectiveAnswer(q.savedAnswer, q) : '';
-    const valid = q.qtype === 'judgement'
-      ? ['true', 'false'].includes(saved)
-      : q.qtype === 'multiple' ? saved.length >= 2 : saved.length === 1;
-    if (!valid) throw new ManualRequired(`第 ${step + 1} 题草稿答案为空或无法识别，已停止提交；请先检查草稿`);
+    if (!isValidHomeworkAnswer(q.qtype, saved)) throw new ManualRequired(`第 ${step + 1} 题草稿答案为空或无法识别，已停止提交；请先检查草稿`);
     const isLast = step === first.total - 1;
     const form = new URLSearchParams();
     for (const [k, v] of Object.entries(q.form)) form.set(k, v);

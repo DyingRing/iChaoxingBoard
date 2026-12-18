@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildDirectLogUrl, playVideoDirect, resolveVideoRtCandidates } from '../services/directVideo.ts';
-import { mapLimit } from '../services/videoScheduler.ts';
+import { mapLimit, mapVideoLimit, getAutomationConcurrency } from '../services/videoScheduler.ts';
 import { buildVideoEnc } from '../services/videoProgress.ts';
 
 const course: any = { id: 'c1', source_id: 'course-1', class_id: 'class-1', cpi: 'cpi-1', name: '演示课程' };
@@ -97,4 +97,43 @@ test('videoScheduler：mapLimit 保持顺序并将并发限制在上限', async 
   });
   assert.deepEqual(result, [0, 2, 4, 6, 8, 10]);
   assert.equal(maxRunning, 2);
+});
+
+
+test('取消信号：direct 与浏览器入口在已取消时立即结束', async () => {
+  const { playVideoInBrowser } = await import('../services/browserVideo.ts');
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(() => playVideoDirect({
+    client: {} as any, course, job: job(), signal: controller.signal,
+  }), /已取消/);
+  const browser = await playVideoInBrowser({
+    cookies: {}, course: { sourceId: 'c', classId: 'cl', cpi: '' }, knowledgeId: 'k', objectId: 'o', signal: controller.signal,
+  });
+  assert.equal(browser.cancelled, true);
+  assert.equal(browser.passed, false);
+});
+
+test('并发调度：mapVideoLimit 受全局信号量限制，automation 默认并发可配置', async () => {
+  const prev = process.env.STUDY_VIDEO_CONCURRENCY;
+  process.env.STUDY_VIDEO_CONCURRENCY = '1';
+  let running = 0;
+  let maxRunning = 0;
+  try {
+    await mapVideoLimit([1, 2, 3], async (item) => {
+      running++;
+      maxRunning = Math.max(maxRunning, running);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      running--;
+      return item;
+    });
+    assert.equal(maxRunning, 1);
+  } finally {
+    if (prev === undefined) delete process.env.STUDY_VIDEO_CONCURRENCY; else process.env.STUDY_VIDEO_CONCURRENCY = prev;
+  }
+  const prevAuto = process.env.STUDY_AUTOMATION_CONCURRENCY;
+  process.env.STUDY_AUTOMATION_CONCURRENCY = '4';
+  try { assert.equal(getAutomationConcurrency(), 4); } finally {
+    if (prevAuto === undefined) delete process.env.STUDY_AUTOMATION_CONCURRENCY; else process.env.STUDY_AUTOMATION_CONCURRENCY = prevAuto;
+  }
 });

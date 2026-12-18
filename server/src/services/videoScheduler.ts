@@ -46,3 +46,50 @@ export async function mapLimit<T, R>(items: T[], limit: number, worker: (item: T
   await Promise.all(runners);
   return results;
 }
+
+
+export class Semaphore {
+  private active = 0;
+  private readonly waiters: Array<() => void> = [];
+  constructor(private readonly limit: number) {}
+
+  async acquire(): Promise<void> {
+    if (this.active < this.limit) { this.active++; return; }
+    await new Promise<void>((resolve) => this.waiters.push(resolve));
+  }
+
+  release(): void {
+    const next = this.waiters.shift();
+    if (next) next();
+    else this.active = Math.max(0, this.active - 1);
+  }
+}
+
+let sharedVideoSemaphore: Semaphore | null = null;
+let sharedSemaphoreLimit = -1;
+
+/** 全局视频并发信号量：所有 automation chapter worker 共享同一个上限。 */
+export function getGlobalVideoSemaphore(): Semaphore {
+  const limit = getVideoConcurrency();
+  if (!sharedVideoSemaphore || sharedSemaphoreLimit !== limit) {
+    sharedVideoSemaphore = new Semaphore(limit);
+    sharedSemaphoreLimit = limit;
+  }
+  return sharedVideoSemaphore;
+}
+
+/** 跨章节视频并发入口：任务可以同时等待，但真正的播放/上报由全局信号量限流。 */
+export async function mapVideoLimit<T, R>(items: T[], worker: (item: T, index: number) => Promise<R>): Promise<R[]> {
+  return Promise.all(items.map(async (item, index) => {
+    const sem = getGlobalVideoSemaphore();
+    await sem.acquire();
+    try { return await worker(item, index); } finally { sem.release(); }
+  }));
+}
+
+/** automation job 并发数；默认 2，可被 STUDY_AUTOMATION_CONCURRENCY 覆盖，最大 6。 */
+export function getAutomationConcurrency(): number {
+  const n = Number(process.env.STUDY_AUTOMATION_CONCURRENCY);
+  if (Number.isFinite(n) && n > 0) return Math.min(6, Math.max(1, Math.floor(n)));
+  return 2;
+}

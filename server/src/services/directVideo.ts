@@ -28,6 +28,7 @@ export interface DirectVideoOptions {
   tickMs?: number;
   /** 最大 403 重试次数。 */
   maxForbiddenRetries?: number;
+  signal?: AbortSignal;
 }
 
 export interface DirectVideoResult {
@@ -124,6 +125,7 @@ export async function fetchVideoStatus(client: ChaoxingClient, job: ChapterJob):
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export async function playVideoDirect(opts: DirectVideoOptions): Promise<DirectVideoResult> {
+  if (opts.signal?.aborted) throw new Error('视频任务已取消');
   const { client, course, job } = opts;
   if (!job.objectid) return { passed: false, duration: 0, playedTo: 0, message: '视频任务缺少 objectid' };
   const speed = Math.max(0.5, Math.min(4, Number(opts.speed) || 1));
@@ -204,6 +206,7 @@ export async function playVideoDirect(opts: DirectVideoOptions): Promise<DirectV
   let lastProgress = -1;
   let nextReportAt = Date.now() + (minSeconds + Math.random() * (maxSeconds - minSeconds)) * 1000;
   while (playTime < duration) {
+    if (opts.signal?.aborted) throw new Error('视频任务已取消');
     const now = Date.now();
     await sleep(tickMs);
     playTime = Math.min(duration, playTime + ((Date.now() - now) * speed) / 1000);

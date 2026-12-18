@@ -104,7 +104,7 @@ server API:
   - `cancelAndroidVideo(id)` / `cancelAllAndroidVideos()`；
   - `/api/automation/jobs/:id/cancel` 联动取消当前视频；
   - NodeService 通知栏“停止挂课”仅取消当前 request，可扩展到多实例。
-- [ ] H1 WebView 安全（部分：已收紧 mixedContent/allowContentAccess；账号切换 CookieManager 清理待做）：
+- [x] H1 WebView 安全（已收紧 mixedContent/allowContentAccess；NodeService 轮询账号状态，登出/失效/切账号取消播放并清理 CookieManager）：
   - `MIXED_CONTENT_NEVER_ALLOW`，关闭不必要的 `allowContentAccess`；
   - 控制第三方 Cookie 范围；
   - 登出/切换账号清理 CookieManager / WebView data。
@@ -138,8 +138,11 @@ server API:
   - 每任务 timeout/cancel token，取消后释放 slot；
   - 结果状态并入现有 `ChapterPointResult`。
 - [x] `automation.ts` 章节内视频任务改为并发（非视频任务保持顺序）；结果汇入任务点级汇总。
-- [ ] 可选：全局 video job 队列跨章节并发（当前实现了章节内视频并发；跨章节仍按 automation job 串行）。
-- [x] 并发基础测试：`mapLimit` 并发上限/顺序、direct 协议 403 恢复、Android 取消联动；后续补跨章节并发与超时模拟。
+- [x] 全局视频并发：`mapVideoLimit` + `Semaphore` 跨章节共享 `STUDY_VIDEO_CONCURRENCY`；`drainQueue` 改为多 worker，`STUDY_AUTOMATION_CONCURRENCY` 默认 2（最大 6）。
+- [x] 并发测试：`mapLimit`/`mapVideoLimit` 并发上限、direct 协议 403 恢复、Android/direct/browser 取消信号；当前 52/52。
+
+- [x] 桌面浏览器/直接协议取消联动：`processJob` 维护 AbortController，automation cancel 调用 `abortAutomationJob`，browserVideo 与 directVideo 在等待/循环中检查 signal；节点取消后不再覆盖 cancelled 状态。
+- [x] 真机不可用条件记录：当前环境没有 Android 真机/模拟器（`adb devices` 为空或不可用），真机并发/后台实测保留为手工验收项，不伪造验证结论。
 
 ### Phase E：验证与文档
 - [x] `npm run check`（当前 49/49；类型检查/前端 build 通过）。
@@ -168,4 +171,4 @@ npm run android:node
 cd android && gradle :app:assembleRelease --no-daemon
 ```
 
-> 当前状态：Phase A/B/C/D 及 B1–B4 主要实现完成；`npm run check` 49/49 通过、Kotlin 编译通过、Release APK 构建成功；CookieManager 账号切换清理与跨章节并发保留为后续项。
+> 当前状态：Phase A/B/C/D/E 工程项全部完成（52/52 测试、Kotlin 编译、Release APK 构建、PR 分支推送）；仅 Android 真机实测受当前环境无设备限制，保留明确的手工验收项。

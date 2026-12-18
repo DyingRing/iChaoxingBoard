@@ -82,3 +82,11 @@ Playwright 真实浏览器兜底、字体混淆解码、四级答题链路、掉
 - 并发：`server/src/services/videoScheduler.ts` 的 `mapLimit` 已在章节内并行视频任务，`STUDY_VIDEO_CONCURRENCY` 默认桌面 3 / Android 1；跨章节 automation job 仍串行。
 - Android 安全/生命周期：`/api/android/video/*` 需 Android 壳 + `STUDY_ANDROID_BRIDGE_TOKEN`；JS Bridge 需每实例 nonce 与学习通域名；播放请求有 2 小时超时/取消并联动 automation cancel；`NodeService` 最多 2 个隐藏 WebView 槽位。
 - 详细施工图与验收清单见 [PR2_FANYA_PLAYBACK_PLAN.md](./PR2_FANYA_PLAYBACK_PLAN.md)。
+
+
+### PR #2 收尾补充（2026-12-19）
+
+- Android `NodeService` 轮询 `/api/account`：登录失效、退出或用户名变化时取消活动播放并清理 `CookieManager`（including flush）。
+- `automation.drainQueue` 支持 `STUDY_AUTOMATION_CONCURRENCY` 多 worker（默认 2，最大 6）；`videoScheduler` 提供跨章节共享的 `Semaphore` 与 `mapVideoLimit`，总视频并发由 `STUDY_VIDEO_CONCURRENCY` 控制。
+- 取消联动：`/api/automation/jobs/:id/cancel` 触发 `abortAutomationJob`，directVideo / browserVideo / androidVideo 都支持 AbortSignal；browserVideo finally 会关闭 Chrome 并清理临时 profile。
+- 测试更新至 52/52；真机并发与后台行为因当前无设备保留手工验收。

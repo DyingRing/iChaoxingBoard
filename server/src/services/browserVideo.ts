@@ -24,6 +24,7 @@ export interface BrowserVideoOptions {
   maxWaitMs?: number;
   onProgress?: (percent: number, info: { currentTime: number; duration: number }) => void;
   onLog?: (line: string) => void;
+  signal?: AbortSignal;
 }
 
 export interface BrowserVideoResult {
@@ -31,6 +32,7 @@ export interface BrowserVideoResult {
   duration: number;
   playedTo: number;
   message: string;
+  cancelled?: boolean;
 }
 
 /** 按环境变量与常见安装路径查找本机 Chromium 系浏览器（Edge / Chrome）。 */
@@ -137,6 +139,7 @@ interface VideoState {
 }
 
 export async function playVideoInBrowser(opts: BrowserVideoOptions): Promise<BrowserVideoResult> {
+  if (opts.signal?.aborted) return { passed: false, duration: 0, playedTo: 0, message: '视频任务已取消', cancelled: true };
   const exe = findBrowserExecutable();
   if (!exe) throw new Error('未找到可用的浏览器（Edge/Chrome），无法真实播放视频；请安装浏览器或设置 STUDY_BROWSER_PATH');
   const speed = Math.max(0.5, Math.min(4, opts.speed && Number.isFinite(opts.speed) ? opts.speed : 1));
@@ -172,6 +175,7 @@ export async function playVideoInBrowser(opts: BrowserVideoOptions): Promise<Bro
     let wsUrl = '';
     const portFile = path.join(userDataDir, 'DevToolsActivePort');
     for (let i = 0; i < 150; i++) {
+      if (opts.signal?.aborted) throw new Error('视频任务已取消');
       if (fs.existsSync(portFile)) {
         const [port] = fs.readFileSync(portFile, 'utf8').trim().split(/\r?\n/);
         if (port) {
@@ -254,9 +258,11 @@ export async function playVideoInBrowser(opts: BrowserVideoOptions): Promise<Bro
     let foundPage = false;
     let lastPageState: any = null;
     for (const num of ['0', '1', '2', '3']) {
+      if (opts.signal?.aborted) throw new Error('视频任务已取消');
       await conn.send('Page.navigate', { url: cardsUrl(opts.course, opts.knowledgeId, num) }, sessionId);
       await sleep(2500);
       for (let attempt = 0; attempt < 12; attempt++) {
+        if (opts.signal?.aborted) throw new Error('视频任务已取消');
         const raw = await evaluate(`(() => {
           const iframes = [...document.querySelectorAll('iframe')];
           const target = iframes.find((f) => {
@@ -286,6 +292,7 @@ export async function playVideoInBrowser(opts: BrowserVideoOptions): Promise<Bro
     // 2) 等待视频 iframe 的 JS 上下文出现，并确认它就是要播放的视频。
     let videoCtxId: number | null = null;
     for (let attempt = 0; attempt < 40 && videoCtxId === null; attempt++) {
+      if (opts.signal?.aborted) throw new Error('视频任务已取消');
       for (const ctx of [...contexts.values()]) {
         try {
           const raw = await conn.send('Runtime.evaluate', {
@@ -348,6 +355,7 @@ export async function playVideoInBrowser(opts: BrowserVideoOptions): Promise<Bro
     let endedAt = 0;
 
     while (!passedFlag.value) {
+      if (opts.signal?.aborted) throw new Error('视频任务已取消');
       const raw = await evaluate(`(() => {
         const v = document.querySelector('video');
         if (!v) return '';

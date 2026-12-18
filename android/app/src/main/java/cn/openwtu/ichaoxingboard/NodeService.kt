@@ -14,6 +14,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.net.wifi.WifiManager
 import android.os.PowerManager
+import android.webkit.CookieManager
 import android.system.Os
 import android.util.Log
 import org.json.JSONObject
@@ -41,6 +42,9 @@ class NodeService : Service() {
     private var pollExecutor: ScheduledExecutorService? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    private val cookieManager = CookieManager.getInstance()
+    private var lastAccountKey: String? = null
+    private var pollTicks = 0
 
     override fun onCreate() {
         super.onCreate()
@@ -144,6 +148,8 @@ class NodeService : Service() {
 
     /** 在后台轮询线程中调用：发现挂课请求后交给主线程用隐藏 WebView 在后台播放。 */
     private fun pollVideoPending() {
+        pollTicks++
+        if (pollTicks % 5 == 1) pollAccountState()
         if (activeVideoIds.size >= MAX_CONCURRENT_VIDEOS) return
         val body = LocalApi.get("/api/android/video/pending", 1200) ?: return
         val requestId: String
@@ -161,6 +167,38 @@ class NodeService : Service() {
         mainHandler.post {
             if (!activeVideoIds.contains(requestId) || videoPlayers.containsKey(requestId)) return@post
             startVideoPlayer(requestId, displayTitle)
+        }
+    }
+
+    /** 登出/登录失效/切账号时清理 WebView Cookie，并停止旧账号的后台播放。 */
+    private fun pollAccountState() {
+        val body = LocalApi.get("/api/account", 1200) ?: return
+        try {
+            val json = JSONObject(body)
+            val bound = json.optBoolean("bound", false)
+            val username = json.optString("username", "")
+            val key = if (bound) "bound:$username" else ""
+            val previous = lastAccountKey
+            lastAccountKey = key
+            if (previous == null && !bound) {
+                mainHandler.post { clearWebViewCookies() }
+            } else if (previous != null && previous != key && (previous.isNotBlank() || !bound)) {
+                mainHandler.post {
+                    cancelActiveVideo()
+                    clearWebViewCookies()
+                }
+            }
+        } catch (_: Throwable) {
+            // 账号接口暂时不可用时保持现有 Cookie。
+        }
+    }
+
+    private fun clearWebViewCookies() {
+        try {
+            cookieManager.removeAllCookies(null)
+            cookieManager.flush()
+        } catch (_: Throwable) {
+            // 个别 ROM 的 CookieManager 调用失败时忽略，下一轮轮询还会重试。
         }
     }
 

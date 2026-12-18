@@ -122,3 +122,11 @@ android/                                Kotlin 壳：服务、JNI、WebView
 - 已在 PR 分支新增 `server/src/services/directVideo.ts`（fanya 风格 duration/dtoken + `/multimedia/log` 参数 + rt + 403 重试）、`videoScheduler.ts`（mapLimit 与全局限速），并接入 `STUDY_VIDEO_MODE=auto|direct|browser|android-webview`。
 - Android 桥接加每实例 token、nonce/origin 校验、超时/取消联动、多槽位播放器；`npm run check` 当前 49/49。
 - 仍需：完整 APK、文档、CookieManager 账号切换清理、跨章节并发、真机验证。详见 [PR2_FANYA_PLAYBACK_PLAN.md](./PR2_FANYA_PLAYBACK_PLAN.md)。
+
+
+## PR #2 剩余项收尾（2026-12-19）
+
+- CookieManager 账号切换清理：NodeService 账号状态轮询 + 取消播放 + removeAllCookies/flush。
+- 跨章节并发：automation multiple workers（`STUDY_AUTOMATION_CONCURRENCY`）+ 全局视频信号量（`STUDY_VIDEO_CONCURRENCY`）。
+- 取消联动：automation cancel -> AbortController；direct/browser/android 三路视频都响应取消。
+- 验证：52/52 单测、Kotlin/Android Release APK 构建；真机实测仍为环境限制项。

@@ -122,3 +122,5 @@ android/app/build/outputs/apk/release/app-release.apk
 - `StudyBridge.post(payload, nonce)` 只接受注入脚本的每实例 nonce，且仅接受 `mooc1.chaoxing.com` / `mooc2-ans.chaoxing.com` / `mooc1-api.chaoxing.com` / `mooc2.chaoxing.com` 页面；`passed` 还要求进度接近完整，章节最终仍需服务端回查。
 - `NodeService` 最多同时管理 2 个隐藏 WebView 播放槽位；播放请求有 2 小时超时（`STUDY_VIDEO_MAX_WAIT_MS`），automation 取消会联动停止对应 Android 请求。
 - 默认 `auto` 模式优先走 Node 的 fanya 风格直接协议（`STUDY_VIDEO_MODE=auto`），仅 direct 失败时回退到 Android WebView；`STUDY_VIDEO_CONCURRENCY` 控制 direct 并发。
+
+- 账号退出/登录失效/用户名变化时，NodeService 会取消当前隐藏播放并清理 WebView `CookieManager`。

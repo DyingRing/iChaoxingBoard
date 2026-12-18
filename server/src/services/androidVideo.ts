@@ -23,6 +23,7 @@ export interface AndroidVideoOptions {
   jobId?: number;
   /** 可选超时毫秒数；默认取 STUDY_VIDEO_MAX_WAIT_MS 或 2 小时。 */
   timeoutMs?: number;
+  signal?: AbortSignal;
 }
 
 export interface AndroidVideoResult {
@@ -53,6 +54,8 @@ interface RequestState extends AndroidVideoConfig {
   resolve: (result: AndroidVideoResult) => void;
   nudge: NodeJS.Timeout | null;
   timeout: NodeJS.Timeout | null;
+  abortSignal?: AbortSignal;
+  abortHandler?: (() => void) | null;
 }
 
 const requests = new Map<string, RequestState>();
@@ -85,6 +88,8 @@ export function playVideoOnAndroid(opts: AndroidVideoOptions): Promise<AndroidVi
       resolve,
       nudge: null,
       timeout: null,
+      abortSignal: opts.signal,
+      abortHandler: null,
     };
     requests.set(id, state);
     log('已创建安卓播放请求，等待应用端接管挂课');
@@ -106,6 +111,15 @@ export function playVideoOnAndroid(opts: AndroidVideoOptions): Promise<AndroidVi
       settleAndroidVideo(id, { passed: false, cancelled: false, message: `安卓端播放超时（等待 ${Math.round(timeoutMs / 1000)} 秒），已释放队列` });
     }, timeoutMs);
     state.timeout.unref?.();
+    if (opts.signal) {
+      if (opts.signal.aborted) {
+        settleAndroidVideo(id, { passed: false, cancelled: true, message: '视频任务已取消' });
+        return;
+      }
+      const onAbort = () => settleAndroidVideo(id, { passed: false, cancelled: true, message: '视频任务已取消' });
+      state.abortHandler = onAbort;
+      opts.signal.addEventListener('abort', onAbort, { once: true });
+    }
   });
 }
 
@@ -170,6 +184,7 @@ function settleAndroidVideo(id: string, body: { passed?: boolean; message?: stri
   requests.delete(id);
   if (state.nudge) clearInterval(state.nudge);
   if (state.timeout) clearTimeout(state.timeout);
+  if (state.abortSignal && state.abortHandler) state.abortSignal.removeEventListener('abort', state.abortHandler);
   const result: AndroidVideoResult = {
     passed: Boolean(body.passed),
     duration: Math.max(0, Number(body.duration) || 0),
@@ -210,6 +225,7 @@ export function resetAndroidVideoRequestsForTest(): void {
   for (const state of requests.values()) {
     if (state.nudge) clearInterval(state.nudge);
     if (state.timeout) clearTimeout(state.timeout);
+    if (state.abortSignal && state.abortHandler) state.abortSignal.removeEventListener('abort', state.abortHandler);
   }
   requests.clear();
 }

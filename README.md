@@ -57,7 +57,7 @@ Android 端**不含第二套业务实现**。Kotlin 只负责前台服务、JNI 
 > **默认安全模式**：所有 AI 自动作答默认只保存草稿，不提交试卷或作业。只有在“设置 → AI 答题”显式打开“允许 AI 自动提交”后，最后一步才会自动交卷。
 
 - **章节任务点**：阅读（`readv2`）、文档（`job/document`）、视频/音频真实播放、直播时长、章节测验。
-- **视频/音频**：优先使用 fanya 风格直接协议（`STUDY_VIDEO_MODE=direct`，默认 `auto` 会先试 direct，再按环境回退浏览器/Android WebView）上报进度；页面自带播放器真实播放作为兜底。`STUDY_VIDEO_CONCURRENCY` 控制单章视频并发（桌面默认 3、Android 默认 1），`STUDY_VIDEO_REPORT_INTERVAL_MS` 控制全局上报间隔（默认 2000ms）。
+- **视频/音频**：优先使用 fanya 风格直接协议（`STUDY_VIDEO_MODE=direct`，默认 `auto` 会先试 direct，再按环境回退浏览器/Android WebView）上报进度；页面自带播放器真实播放作为兜底。`STUDY_VIDEO_CONCURRENCY` 控制全局视频并发（桌面默认 3、Android 默认 1），`STUDY_AUTOMATION_CONCURRENCY` 控制跨章节 automation worker（默认 2），`STUDY_VIDEO_REPORT_INTERVAL_MS` 控制全局上报间隔（默认 2000ms）。
   - **桌面端**：通过本机 Edge/Chrome 无头浏览器打开章节页播放；需要本机装有 Edge 或 Chrome，可用 `STUDY_BROWSER_PATH` 指定浏览器路径、`STUDY_VIDEO_SPEED` 设置播放倍速（默认 1 倍速，真实播放约等于视频时长）。
   - **Android 端**：后端创建挂课播放请求，常驻的 `NodeService` 在后台轮询领取，并在服务内的隐藏 WebView（不显示悬浮窗）中注入已绑定账号的 Cookie 打开章节页，触发页面自带播放器真实播放，播放进度与结果通过本机接口回传（见 `server/src/services/androidVideo.ts`、`android/app/src/main/assets/study-video-player.js`）。
     - 隐藏 WebView 显式使用**桌面 Chrome UA**：学习通检测到 Android UA 会走移动端/App 内播放逻辑，不再发送网页端 `/multimedia/log` 上报（实测 0 次上报、`isPassed` 永远为 false）；桌面 UA 下页面会按 0s / 约 60s / 结束正常上报，结束那次响应即 `isPassed:true`。

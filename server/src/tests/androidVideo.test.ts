@@ -102,3 +102,17 @@ test('安卓挂课桥：取消请求会解除 Promise 并可联动 job', async (
   assert.equal(r1.passed, false);
   assert.equal(cancelAndroidVideo('missing'), false);
 });
+
+
+test('安卓挂课桥：AbortSignal 取消会立即解除等待', async () => {
+  resetAndroidVideoRequestsForTest();
+  const controller = new AbortController();
+  const promise = playVideoOnAndroid({
+    cookies: {}, course: { sourceId: 'c', classId: 'cl', cpi: '' }, knowledgeId: 'k', objectId: 'o',
+    signal: controller.signal,
+  });
+  controller.abort();
+  const result = await promise;
+  assert.equal(result.cancelled, true);
+  assert.equal(result.passed, false);
+});

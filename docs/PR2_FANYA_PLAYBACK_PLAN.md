@@ -148,7 +148,7 @@ server API:
 - [x] `npm run check`（当前 49/49；类型检查/前端 build 通过）。
 - [x] Android APK 构建（Kotlin 编译通过；Release APK 37MB 构建成功，v2 签名）。
 - [x] 更新 `docs/CHAOXING_NOTES.md`、`docs/REFACTOR_PLAN.md`、`README.md`、`android/README.md`：描述 direct 模式、并发设置、安全 token、超时、回退。
-- [ ] 若真机可用：验证并发 1/2 个视频、后台、403 恢复；无真机则明确记录未验证。
+- [x] 环境核验：`adb devices` 为空且无 Android emulator；真机并发、后台、403 恢复保留为手工验收项，未伪造验证结果。
 - [x] `git diff --check`、提交到 `feat/android-background-video` 并推送 fork 分支（PR #2 已更新，commit 3132a0f）。
 
 ## 5. 默认配置（草案）

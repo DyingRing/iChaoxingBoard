@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { PageHeader } from '../components/ui';
 import {
   ChevronDown, ChevronUp, CircleCheck, CircleDashed, CircleX, ClipboardCheck, Cpu, ExternalLink,
   Info, LoaderCircle, RotateCcw, Send, Sparkles, TriangleAlert,
@@ -99,18 +100,16 @@ export default function AutomationPage() {
 
   return (
     <div className="page">
-      <div className="page-head">
-        <div>
-          <h1>自动化流水线</h1>
-          <p>章节任务点、阅读、文档、视频与章节测验可以交给后台；答题需要先配置 AI 接口。默认所有 AI 作答只保存草稿、不自动交卷，由你核对后手动提交；遇到验证码等限制会停下来提醒接管。</p>
-        </div>
-        <div className="page-head-actions">
+      <PageHeader
+        title="自动化流水线"
+        description="章节任务点、阅读、文档、视频与章节测验可以交给后台；答题需要先配置 AI 接口。默认所有 AI 作答只保存草稿、不自动交卷，由你核对后手动提交；遇到验证码等限制会停下来提醒接管。"
+        actions={<>
           <Link className="btn" to="/settings?tab=ai"><Sparkles size={15} /> AI 答题设置</Link>
           <button className="btn btn-primary" onClick={() => void enqueueAll()} disabled={busy === 'all'}>
             <Cpu size={15} /> {busy === 'all' ? '正在加入…' : '自动处理全部章节'}
           </button>
-        </div>
-      </div>
+        </>}
+      />
 
       <div className="info-banner">
         <Info size={16} />

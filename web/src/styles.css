@@ -1,60 +1,4 @@
-:root {
-  --ink: #101827;
-  --ink-2: #1b2638;
-  --ink-3: #344054;
-  --paper: #f4f0e7;
-  --paper-2: #fbf9f3;
-  --paper-3: #ede7da;
-  --line: #d9d2c3;
-  --line-strong: #b8af9d;
-  --muted: #716d64;
-  --muted-2: #938d81;
-  --blue: #1e4dff;
-  --blue-2: #1439c9;
-  --blue-soft: #e7ecff;
-  --amber: #f1b94c;
-  --amber-soft: #fff2d2;
-  --orange: #e2572e;
-  --orange-soft: #ffe7dd;
-  --green: #1d8769;
-  --green-soft: #dff3ea;
-  --violet: #7256df;
-  --violet-soft: #eee9ff;
-  --rose: #b3396f;
-  --rose-soft: #fbe5ef;
-  --shadow: 0 16px 40px rgba(31, 34, 45, 0.08);
-  --radius: 18px;
-  --sidebar-w: 232px;
-  --font-sans: 'DM Sans', 'Noto Sans CJK SC', 'PingFang SC', 'Microsoft YaHei', sans-serif;
-  --font-display: 'Noto Serif SC', 'AR PL UMing CN', 'Songti SC', 'STSong', serif;
-  --font-mono: 'DM Mono', 'Noto Sans Mono CJK SC', ui-monospace, SFMono-Regular, Menlo, monospace;
-}
-
-[data-theme='dark'] {
-  --ink: #f1eee5;
-  --ink-2: #dfe3ed;
-  --ink-3: #c5ccda;
-  --paper: #0e131d;
-  --paper-2: #151c29;
-  --paper-3: #1d2636;
-  --line: #2a3446;
-  --line-strong: #3d4a61;
-  --muted: #9ea7b8;
-  --muted-2: #7f8a9e;
-  --blue: #7b96ff;
-  --blue-2: #a9bbff;
-  --blue-soft: #1b2a59;
-  --amber-soft: #3c311b;
-  --orange: #ff8a64;
-  --orange-soft: #40241c;
-  --green: #5fd3b0;
-  --green-soft: #133a30;
-  --violet: #b29cff;
-  --violet-soft: #2c2350;
-  --rose: #f18cba;
-  --rose-soft: #3f1f31;
-  --shadow: 0 18px 48px rgba(0, 0, 0, 0.32);
-}
+/* 设计令牌见 web/src/design/tokens.css（由 main.tsx 先于本文件引入）。 */
 
 * { box-sizing: border-box; }
 html, body, #root { min-height: 100%; }
@@ -884,3 +828,4 @@ body { overflow-x: clip; }
   .today-page { padding-bottom: 108px; }
   .topbar { padding-left: 14px; padding-right: 14px; }
 }
+.page-eyebrow { margin-bottom: 6px; color: var(--blue-2); font-size: 10px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; }

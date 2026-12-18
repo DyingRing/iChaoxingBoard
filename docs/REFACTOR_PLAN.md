@@ -64,13 +64,13 @@ scripts/                # 构建与运行时准备脚本
 - [x] 增加 API 契约测试 `server/src/tests/api.test.ts`（health/task/validation/settings）。
 - 进度：Phase 1 基本完成，`npm run check` 通过（25/25 单测、前端构建）。
 
-### Phase 2：前端 v2 设计与页面重构
+### Phase 2：前端 v2 设计与页面重构（Phase 2A 基本完成）
 
 目标：不换技术栈，重做设计系统和页面结构，覆盖桌面/手机/极窄屏。
 
-- [ ] 新设计 tokens（颜色、字号、间距、圆角、阴影、断点）与基础组件层（已追加响应式壳层样式，待正式抽层）。
+- [x] 新设计 tokens 与基础组件层：`web/src/design/tokens.css`、`web/src/components/ui/PageHeader.tsx`，并接入自动化/设置页面。
 - [x] 统一 App 壳：移动端底部导航改为 5 项（今日/任务/课程/日历/我的），“我的”面板收纳自动化/设置/提醒/主题。
-- [ ] App 壳继续整理：路由、加载态、全局错误、Toast、主题抽层。
+- [ ] App 壳继续整理：路由、加载态、全局错误、Toast、主题抽层（移动端导航与更多面板已完成）。
 - [ ] 重做 ConnectPage：扫码/密码/Cookie 三模式、窄屏全宽卡片、二维码状态机、可访问性。
 - [ ] 重做 TodayPage：桌面双栏、手机单列卡片流、极窄屏安全布局。
 - [ ] 重做 Tasks / Courses / CourseDetail / Calendar / Automation / Settings 页面。

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { PageHeader } from '../components/ui';
 import { LoaderCircle, Plus, Save, Send, Trash2 } from 'lucide-react';
 import { get, patch, post, put } from '../api';
 import { useApp } from '../context';
@@ -154,12 +155,10 @@ export default function SettingsPage() {
 
   return (
     <div className="page narrow">
-      <div className="page-head">
-        <div>
-          <h1>设置</h1>
-          <p>所有凭据只保存在本机加密保险库中；从这里控制同步频率、可用时间、AI 答题与提醒通道。</p>
-        </div>
-      </div>
+      <PageHeader
+        title="设置"
+        description="所有凭据只保存在本机加密保险库中；从这里控制同步频率、可用时间、AI 答题与提醒通道。"
+      />
       {message && <div className="inline-error">{message}</div>}
       <div className="settings-layout">
         <nav className="settings-nav" aria-label="设置分区">

@@ -120,3 +120,10 @@
 - 新增 `server/src/tests/retry.test.ts` 3 条测试；当前 31/31 通过。
 
 - 交叉核对 `chaoxing-question-exporter` 的题型识别说明：补记“具体题型优先于宽泛题型”，并将“不定项选择题”归入多选类，测试覆盖。
+
+
+## 已落地（v2 Phase 4 第四批）
+
+- 交叉核对 `chaoxing-question-exporter` 的新版章节测验结构：题目位于 `.aiArea > .TiMu.newTiMu`，可能无 `.singleQuesId`，题型标题在 `.newTestType`。
+- `parseQuizQuestions` 增加无 `.singleQuesId` 时回退到含 `.Zy_TItle` 的 `.TiMu`；题型优先读取题目标签，其次所在 `.aiArea` 的 `.newTestType`，最后 type code。
+- 新增 fixture 测试；当前 33/33 通过。

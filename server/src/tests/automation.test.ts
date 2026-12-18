@@ -241,3 +241,26 @@ test('独立逐题作业：解析填空题与简答题文本答案并校验', as
   assert.equal(normalizeObjectiveAnswer('算法必须有限步结束', short), '算法必须有限步结束');
   assert.equal(isValidHomeworkAnswer(short.qtype, '答案'), true);
 });
+
+test('测验解析：新版 .aiArea > .TiMu.newTiMu 结构无 singleQuesId 时回退解析', () => {
+  const html = `<form id="form1">
+    <div class="aiArea">
+      <div class="newTestType">一、单选题</div>
+      <div class="TiMu newTiMu ans-cc" data="new-q1">
+        <div class="Zy_TItle clearfix"><i class="fl">1</i><span class="newZy_TItle">(单选题)</span> 下列哪个是质数？</div>
+        <ul class="Zy_ulTop">
+          <li><span class="num_option">A.</span><div class="clearfix">4</div></li>
+          <li><span class="num_option">B.</span><div class="clearfix">7</div></li>
+          <li><span class="num_option">C.</span><div class="clearfix">9</div></li>
+        </ul>
+      </div>
+    </div>
+    <input type="hidden" name="courseId" value="c1" />
+  </form>`;
+  const parsed = parseQuizQuestions(html);
+  assert.equal(parsed.questions.length, 1);
+  assert.equal(parsed.questions[0].id, 'new-q1');
+  assert.equal(parsed.questions[0].type, 'single');
+  assert.equal(parsed.questions[0].options.length, 3);
+  assert.match(parsed.questions[0].options.join(' '), /7/);
+});

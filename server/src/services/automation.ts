@@ -192,6 +192,10 @@ export function parseQuizQuestions(html: string): { form: Record<string, string>
 
   let nodes = form.find('div.TiMu.singleQuesId') as ReturnType<typeof form.find>;
   if (!nodes.length) nodes = form.find('div.singleQuesId') as ReturnType<typeof form.find>;
+  // 新版章节测验（work.html）可能把题目放在 .aiArea 内的 .TiMu.newTiMu，不再带 singleQuesId。
+  if (!nodes.length) {
+    nodes = form.find('div.TiMu').filter((_, el) => $(el).find('.Zy_TItle').length > 0) as ReturnType<typeof form.find>;
+  }
   nodes.each((_, el) => {
     const node = $(el);
     const isNewLayout = node.hasClass('TiMu');
@@ -201,9 +205,10 @@ export function parseQuizQuestions(html: string): { form: Record<string, string>
     const label = decode(cleanText(titleEl.find('.colorShallow, .newZy_TItle').first().text()));
     if (!isNewLayout && !typeCode) typeCode = node.find('div.TiMu').attr('data') || '';
     const rawTitle = decode(cleanText(titleEl.text()));
+    const sectionLabel = decode(cleanText(node.closest('.aiArea').find('.newTestType').first().text()));
     const images = extractImageUrls($, titleEl);
     const title = rawTitle || (images.length ? `第 ${questions.length + 1} 题（图片题）` : '');
-    const type = detectType(label || title, String(node.attr('class') || ''), typeCode);
+    const type = detectType(label || sectionLabel || title, String(node.attr('class') || ''), typeCode);
     if (!typeCode) typeCode = typeToCode[type] || '';
     const options: string[] = [];
     node.find('ul li').each((__, li) => {

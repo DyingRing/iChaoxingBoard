@@ -87,7 +87,7 @@ scripts/                # 构建与运行时准备脚本
 - [ ] arm64-v8a，16 KB 页面（Node 24 `fogtape` 构建已按 16KB 支持）；APK 体积与签名。
 - [ ] 真机测试（无真机环境时明确标注未验证项；当前可验证项：构建、签名、清单、打包内容、Node 24 SQLite 符号）。
 
-### Phase 4：学习通能力对标与补充（进行中：已完成题型分类、文本作业、待办日程聚合、限流退避与安全重试）
+### Phase 4：学习通能力对标与补充（进行中：已完成题型分类、文本作业、待办日程聚合、限流退避、安全重试、新版测验结构）
 
 来源调研（截至 2026-12-17，全部可继续追踪）：
 
@@ -130,3 +130,5 @@ scripts/                # 构建与运行时准备脚本
 - 2026-12-17：放弃 Android 原生 Kotlin 业务重写，改为 nodejs-mobile 内嵌同一 Node 后端。
 - 2026-12-17：Node 18 预编译包（JaneaSystems）只适合兼容旧环境；迁移到社区 `fogtape/nodejs-mobile` Node 24 LTS full，管理员已确认可重构 JNI/项目，不要求兼容旧壳。
 - 2026-12-17：保持单仓库 `master` 为唯一业务基线，`android-app` 仅同步指向同一提交；不再双基线开发。
+
+- [x] 新版章节测验 `.aiArea > .TiMu.newTiMu` 无 `singleQuesId` 时回退解析；从 `.newTestType` 读取分区题型；fixture 覆盖。

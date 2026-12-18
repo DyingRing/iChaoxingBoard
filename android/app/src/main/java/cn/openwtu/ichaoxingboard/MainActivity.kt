@@ -3,12 +3,15 @@ package cn.openwtu.ichaoxingboard
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -35,6 +38,8 @@ class MainActivity : Activity() {
     private var statusView: TextView? = null
     private var retryButton: Button? = null
     private var destroyed = false
+    private var keepAlivePrompted = false
+    private var waitingKeepAliveResult = false
     private val baseUrl = "http://127.0.0.1:${NodeService.PORT}"
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -48,6 +53,128 @@ class MainActivity : Activity() {
         }
         showLoading()
         startBackend()
+        maybePromptKeepAlive()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (waitingKeepAliveResult) {
+            waitingKeepAliveResult = false
+            if (isIgnoringBatteryOptimizations()) {
+                Toast.makeText(this, "已允许课序后台运行", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    /** 是否已在系统电池优化白名单中（允许后台运行）。 */
+    private fun isIgnoringBatteryOptimizations(): Boolean {
+        return try {
+            val power = getSystemService(POWER_SERVICE) as PowerManager
+            power.isIgnoringBatteryOptimizations(packageName)
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    /** 启动时若尚未允许后台运行，主动引导用户授权（否则切走应用后系统可能限制挂课播放/联网）。 */
+    private fun maybePromptKeepAlive() {
+        if (keepAlivePrompted || destroyed) return
+        if (isIgnoringBatteryOptimizations()) return
+        keepAlivePrompted = true
+        showKeepAliveDialog()
+    }
+
+    private fun showKeepAliveDialog() {
+        if (destroyed || isFinishing) return
+        if (isIgnoringBatteryOptimizations()) {
+            Toast.makeText(this, "已允许课序后台运行", Toast.LENGTH_SHORT).show()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("允许课序后台运行")
+            .setMessage(
+                "切到其他应用或锁屏后要继续挂课，需要让系统允许「课序」在后台运行（忽略电池优化）。\n\n" +
+                    "点击「去授权」，在系统弹窗中选择「允许」；\n" +
+                    "如果用的是小米/华为/OPPO/vivo 等手机，建议再点「自启动设置」，把课序设为允许自启动、允许后台活动。"
+            )
+            .setPositiveButton("去授权") { _, _ -> requestIgnoreBatteryOptimizations() }
+            .setNeutralButton("自启动设置") { _, _ -> openAutoStartSettings() }
+            .setNegativeButton("稍后") { _, _ -> }
+            .show()
+    }
+
+    /** 拉起系统「忽略电池优化」授权弹窗；个别 ROM 无此页面时回退到电池优化列表或应用详情。 */
+    private fun requestIgnoreBatteryOptimizations() {
+        if (isIgnoringBatteryOptimizations()) {
+            Toast.makeText(this, "已允许课序后台运行", Toast.LENGTH_SHORT).show()
+            return
+        }
+        waitingKeepAliveResult = true
+        val direct = try {
+            startActivity(
+                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))
+            )
+            true
+        } catch (_: Throwable) {
+            false
+        }
+        if (direct) return
+        val list = try {
+            startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            true
+        } catch (_: Throwable) {
+            false
+        }
+        if (!list) {
+            Toast.makeText(this, "请到系统设置 → 电池 → 电池优化中将课序设为「不优化」", Toast.LENGTH_LONG).show()
+            openAppDetails()
+        }
+    }
+
+    /** 打开国产 ROM 的自启动/后台管理页；找不到时回退到系统应用详情页。 */
+    private fun openAutoStartSettings() {
+        val candidates = listOf(
+            ComponentName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"),
+            ComponentName("com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"),
+            ComponentName("com.huawei.systemmanager", "com.huawei.systemmanager.optimize.process.ProtectActivity"),
+            ComponentName("com.hihonor.systemmanager", "com.hihonor.systemmanager.startupmgr.ui.StartupNormalAppListActivity"),
+            ComponentName("com.hihonor.systemmanager", "com.hihonor.systemmanager.optimize.process.ProtectActivity"),
+            ComponentName("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity"),
+            ComponentName("com.oplus.safecenter", "com.oplus.safecenter.permission.startup.StartupAppListActivity"),
+            ComponentName("com.oplus.battery", "com.oplus.powermanager.fuelgaue.PowerUsageModelActivity"),
+            ComponentName("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity"),
+            ComponentName("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"),
+            ComponentName("com.meizu.safe", "com.meizu.safe.permission.SmartBGActivity"),
+            ComponentName("com.samsung.android.lool", "com.samsung.android.sm.ui.battery.BatteryActivity"),
+            ComponentName("com.oneplus.security", "com.oneplus.security.chainlaunch.view.ChainLaunchAppListActivity"),
+        )
+        for (component in candidates) {
+            try {
+                val intent = Intent().apply {
+                    this.component = component
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                if (intent.resolveActivity(packageManager) != null) {
+                    startActivity(intent)
+                    Toast.makeText(this, "请把课序设为允许自启动/允许后台活动", Toast.LENGTH_LONG).show()
+                    return
+                }
+            } catch (_: Throwable) {
+                // 尝试下一个厂商入口。
+            }
+        }
+        Toast.makeText(this, "未找到自启动设置页，请在系统设置中允许课序自启动和后台运行", Toast.LENGTH_LONG).show()
+        openAppDetails()
+    }
+
+    private fun openAppDetails() {
+        try {
+            startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+            )
+        } catch (_: Throwable) {
+            // 忽略：无法打开应用详情页时保持当前页。
+        }
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
@@ -211,10 +338,11 @@ class MainActivity : Activity() {
     private fun showRootMenu() {
         AlertDialog.Builder(this)
             .setTitle("课序")
-            .setItems(arrayOf("刷新页面", "退出应用")) { _, which ->
+            .setItems(arrayOf("刷新页面", "后台保活设置", "退出应用")) { _, which ->
                 when (which) {
                     0 -> webView?.reload()
-                    1 -> {
+                    1 -> showKeepAliveDialog()
+                    2 -> {
                         stopService(Intent(this, NodeService::class.java))
                         finish()
                     }

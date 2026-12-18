@@ -11,6 +11,7 @@ import { calendarRouter } from './routes/calendar.ts';
 import { blocksRouter } from './routes/blocks.ts';
 import { plannerRouter } from './routes/planner.ts';
 import { automationRouter } from './routes/automation.ts';
+import { androidRouter } from './routes/android.ts';
 import { notificationsRouter } from './routes/notifications.ts';
 import { settingsRouter } from './routes/settings.ts';
 
@@ -31,5 +32,6 @@ api.use(calendarRouter);
 api.use(blocksRouter);
 api.use(plannerRouter);
 api.use(automationRouter);
+api.use(androidRouter);
 api.use(notificationsRouter);
 api.use(settingsRouter);

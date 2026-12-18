@@ -1,4 +1,3 @@
-import crypto from 'node:crypto';
 import { all, get, run, logActivity, resolveStaleAutomationJobs, resolveOlderManualJobs } from '../db.ts';
 import type { CourseRow, TaskRow } from '../types.ts';
 import { getChaoxingClient } from './session.ts';
@@ -20,7 +19,8 @@ import { extractImageUrls } from '../chaoxing/images.ts';
 import { ManualRequired, AwaitingSubmit } from './errors.ts';
 import { chapterOutcome, describeChapterSummary, planChapterPoints, summarizeChapterPoints, type ChapterPointResult } from './chapterProgress.ts';
 import { clearPointStates, loadPointStates, savePointState } from './chapterResume.ts';
-import { buildVideoLogUrl, isVideoPassed, normalizePlayTime, normalizeVideoDuration } from './videoProgress.ts';
+import { playVideoInBrowser } from './browserVideo.ts';
+import { isAndroidShell, playVideoOnAndroid, type AndroidVideoResult } from './androidVideo.ts';
 import { processExam } from './exam.ts';
 export { askAi, reviewDraftWithPro };
 
@@ -75,80 +75,39 @@ function courseToParsed(course: CourseRow): ParsedCourse {
   return { courseId: course.source_id, classId: course.class_id, name: course.name, teacher: course.teacher, cpi: course.cpi, enc: course.enc, coverUrl: course.cover_url };
 }
 
-function getVideoHeaders(video: boolean): Record<string, string> {
-  return {
-    Referer: 'https://mooc1.chaoxing.com/ananas/modules/video/index.html',
-    Origin: 'https://mooc1.chaoxing.com',
-    ...(video ? {} : {}),
-  };
-}
-
-function md5(text: string): string { return crypto.createHash('md5').update(text).digest('hex'); }
-
 async function processVideo(client: ChaoxingClient, course: CourseRow, job: ChapterJob, jobId: number): Promise<void> {
   if (!job.objectid) throw new ManualRequired('视频任务缺少 objectid');
-  const fid = client.jar.get('fid') || '';
-  const cpi = course.cpi || '';
   const otherInfo = job.otherinfo || String((job.raw as any)?.otherInfo || (job.raw as any)?.otherinfo || '');
-  const dtype = job.type === 'audio' ? 'Audio' as const : 'Video' as const;
-
-  const loadInfo = async (): Promise<{ duration: number; dtoken: string }> => {
-    const infoRes = await client.request(`https://mooc1.chaoxing.com/ananas/status/${job.objectid}?k=${encodeURIComponent(fid)}&flag=normal`, { headers: getVideoHeaders(true) });
-    if (infoRes.status >= 400) throw new ManualRequired(`视频状态接口不可用（HTTP ${infoRes.status}）`);
-    let info: any;
-    try { info = JSON.parse(infoRes.text); } catch { throw new ManualRequired('视频状态接口返回异常'); }
-    if (info.status !== 'success' && info.status !== true) throw new ManualRequired(`视频状态不可用：${info.status || '未知'}`);
-    const duration = normalizeVideoDuration(info.duration);
-    const dtoken = String(info.dtoken || info.token || (job.raw as any)?.dtoken || '');
-    if (!duration) throw new ManualRequired('视频状态未返回有效时长');
-    if (!dtoken) throw new ManualRequired('视频状态未返回 dtoken');
-    return { duration, dtoken };
-  };
-
-  let { duration, dtoken } = await loadInfo();
-  let playTime = normalizePlayTime((job.raw as any)?.playTime, duration);
-  const report = async (seconds: number): Promise<{ passed: boolean; status: number; message: string }> => {
-    const url = buildVideoLogUrl({
-      clazzId: String(course.class_id), uid: String(client.uid), jobid: String(job.jobid), objectId: String(job.objectid),
-      playingTime: seconds, duration, courseId: String(course.source_id), cpi, dtoken, otherInfo, dtype, now: Date.now(),
+  const pointId = otherInfo.match(/nodeId_([^-_\s]+)/)?.[1] || '';
+  if (!pointId) throw new ManualRequired('视频任务缺少章节知识点 ID');
+  const speed = Number(process.env.STUDY_VIDEO_SPEED || 1) || 1;
+  let result: AndroidVideoResult & { duration: number; playedTo: number };
+  if (isAndroidShell()) {
+    appendLog(jobId, '使用应用内浏览器真实播放视频（Android WebView，由页面播放器原生上报进度）');
+    result = await playVideoOnAndroid({
+      cookies: client.jar.toJSON(),
+      course: { sourceId: String(course.source_id), classId: String(course.class_id), cpi: String(course.cpi || '') },
+      knowledgeId: pointId,
+      objectId: String(job.objectid),
+      title: job.name || '视频任务',
+      speed,
+      onProgress: (percent) => jobProgress(jobId, 20 + Math.round(percent * 0.75)),
+      onLog: (line) => appendLog(jobId, line),
     });
-    const res = await client.request(url, { headers: getVideoHeaders(true) });
-    let json: any = null;
-    try { json = JSON.parse(res.text); } catch { /* 保留原始文本用于日志 */ }
-    const passed = isVideoPassed(json);
-    const message = String(json?.msg || json?.message || (json ? JSON.stringify(json) : cleanText(res.text)) || `HTTP ${res.status}`).slice(0, 180);
-    return { passed, status: res.status, message };
-  };
-
-  // 先尝试直接上报完整时长，很多任务会立即通过。
-  let last = await report(duration);
-  if (last.passed) return;
-  appendLog(jobId, `视频首次上报未通过（${last.message}），改为按进度逐段上报`);
-
-  const speed = 2;
-  const reportEvery = 30;
-  let waited = 0;
-  let rounds = 0;
-  while (playTime < duration) {
-    if (rounds > 0 && rounds % 4 === 0) {
-      try { const fresh = await loadInfo(); dtoken = fresh.dtoken || dtoken; } catch { /* 继续使用旧 dtoken */ }
-    }
-    playTime = Math.min(duration, playTime + reportEvery);
-    jobProgress(jobId, 20 + Math.floor((playTime / duration) * 75));
-    last = await report(playTime);
-    if (last.passed) return;
-    waited += reportEvery;
-    rounds++;
-    if (waited > 30 * 60 && playTime < duration) {
-      throw new Error(`视频进度上报超时（已到 ${playTime}/${duration} 秒）：${last.message}`);
-    }
-    await sleep(Math.min(15_000, Math.max(1500, (reportEvery * 1000) / speed)));
+  } else {
+    appendLog(jobId, '使用无头浏览器真实播放视频（由页面播放器原生上报进度）');
+    result = await playVideoInBrowser({
+      cookies: client.jar.toJSON(),
+      course: { sourceId: String(course.source_id), classId: String(course.class_id), cpi: String(course.cpi || '') },
+      knowledgeId: pointId,
+      objectId: String(job.objectid),
+      speed,
+      onProgress: (percent) => jobProgress(jobId, 20 + Math.round(percent * 0.75)),
+      onLog: (line) => appendLog(jobId, line),
+    });
   }
-  // 到进度末尾后再刷新一次 dtoken 重试，避免因临时 token 过期直接转人工。
-  try { const fresh = await loadInfo(); dtoken = fresh.dtoken || dtoken; } catch { /* 保留最后一次错误 */ }
-  last = await report(duration);
-  if (last.passed) return;
-  throw new Error(`视频进度上报后仍未通过（${last.status}）：${last.message}`);
+  if (!result.passed) throw new Error(result.message);
+  appendLog(jobId, `视频真实播放已通过（观看至 ${Math.round(result.playedTo)}/${Math.round(result.duration)} 秒）`);
 }
 
 async function processDocument(client: ChaoxingClient, course: CourseRow, job: ChapterJob): Promise<void> {

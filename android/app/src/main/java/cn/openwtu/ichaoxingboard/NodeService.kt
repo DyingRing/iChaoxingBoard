@@ -5,22 +5,41 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
+import android.net.wifi.WifiManager
+import android.os.PowerManager
 import android.system.Os
 import android.util.Log
+import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
- * 前台服务：把同一份 Node 后端复制到应用私有目录并在本地 127.0.0.1:8787 运行。
+ * 前台服务：把同一份 Node 后端复制到应用私有目录并在本地 127.0.0.1:8787 运行，
+ * 同时轮询后端的视频挂课请求，用应用内隐藏 WebView 在后台完成真实播放（无悬浮窗、免额外权限）。
  * 这样手机端和桌面端共享一套 server/ 与 web/ 代码，Android 只是兼容壳。
  */
 class NodeService : Service() {
     private val started = AtomicBoolean(false)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val activeVideoId = AtomicReference<String?>(null)
+    private var pollExecutor: ScheduledExecutorService? = null
+    private var videoPlayer: VideoBackgroundPlayer? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
+    private var currentVideoTitle = ""
+    private var lastNotifiedPercent = -1
 
     override fun onCreate() {
         super.onCreate()
@@ -32,10 +51,14 @@ class NodeService : Service() {
             startForeground(NOTIFICATION_ID, notification)
         }
         startNodeThread()
+        startVideoPolling()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_RETRY) startNodeThread()
+        if (intent?.action == ACTION_STOP_VIDEO) {
+            mainHandler.post { cancelActiveVideo() }
+        }
         return START_STICKY
     }
 
@@ -68,7 +91,7 @@ class NodeService : Service() {
         }
     }
 
-    private fun buildNotification(): Notification {
+    private fun buildNotification(videoPercent: Int? = null): Notification {
         val intent = Intent(this, MainActivity::class.java)
         val pending = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -76,13 +99,180 @@ class NodeService : Service() {
         } else {
             Notification.Builder(this)
         }
-        return builder
+        val text = if (videoPercent != null) {
+            "后台挂课：$currentVideoTitle（${videoPercent.coerceIn(0, 100)}%）"
+        } else {
+            "本地 Node 后端运行中"
+        }
+        builder
             .setSmallIcon(android.R.drawable.stat_notify_sync)
             .setContentTitle("课序")
-            .setContentText("本地 Node 后端运行中")
+            .setContentText(text)
             .setContentIntent(pending)
             .setOngoing(true)
-            .build()
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+        if (videoPercent != null) {
+            val stopIntent = Intent(this, NodeService::class.java).setAction(ACTION_STOP_VIDEO)
+            val stopPending = PendingIntent.getService(this, 2, stopIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            @Suppress("DEPRECATION")
+            builder.addAction(android.R.drawable.ic_menu_close_clear_cancel, "停止挂课", stopPending)
+        }
+        return builder.build()
+    }
+
+    private fun notifyForeground(videoPercent: Int?) {
+        try {
+            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            manager.notify(NOTIFICATION_ID, buildNotification(videoPercent))
+        } catch (_: Throwable) {
+            // 通知更新失败不影响后台挂课。
+        }
+    }
+
+    // ---------- 后台视频挂课：轮询本机后端请求并用隐藏 WebView 播放 ----------
+
+    private fun startVideoPolling() {
+        val executor = Executors.newSingleThreadScheduledExecutor { runnable ->
+            Thread(runnable, "android-video-poll").apply { isDaemon = true }
+        }
+        pollExecutor = executor
+        executor.scheduleWithFixedDelay({ pollVideoPending() }, 1500, 1200, TimeUnit.MILLISECONDS)
+    }
+
+    /** 在后台轮询线程中调用：发现挂课请求后交给主线程用隐藏 WebView 在后台播放。 */
+    private fun pollVideoPending() {
+        if (activeVideoId.get() != null) return
+        val body = LocalApi.get("/api/android/video/pending", 1200) ?: return
+        val requestId: String
+        var title = ""
+        try {
+            val req = JSONObject(body).optJSONObject("request") ?: return
+            requestId = req.optString("id", "")
+            title = req.optString("title", "")
+        } catch (_: Throwable) {
+            return
+        }
+        if (requestId.isEmpty()) return
+        if (!activeVideoId.compareAndSet(null, requestId)) return
+        val displayTitle = title.ifBlank { "视频挂课" }
+        mainHandler.post {
+            if (activeVideoId.get() != requestId) return@post
+            startVideoPlayer(requestId, displayTitle)
+        }
+    }
+
+    private fun startVideoPlayer(requestId: String, title: String) {
+        if (videoPlayer != null) return
+        currentVideoTitle = title
+        lastNotifiedPercent = -1
+        acquireWakeLock()
+        val player = VideoBackgroundPlayer(
+            context = this,
+            requestId = requestId,
+            title = title,
+            onProgress = { percent -> mainHandler.post { updateVideoNotification(percent) } },
+            onFinished = { mainHandler.post { finishActiveVideo(requestId) } },
+        )
+        videoPlayer = player
+        updateVideoNotification(0)
+        player.start()
+        warnIfBatteryRestricted(requestId)
+    }
+
+    /** 未加入电池优化白名单时，把提示写进任务日志，方便用户知道为什么切后台会被停。 */
+    private fun warnIfBatteryRestricted(requestId: String) {
+        val restricted = try {
+            val power = getSystemService(Context.POWER_SERVICE) as PowerManager
+            power.isIgnoringBatteryOptimizations(packageName) == false
+        } catch (_: Throwable) {
+            false
+        }
+        if (!restricted) return
+        Thread({
+            try {
+                val body = JSONObject().apply {
+                    put("log", "提示：课序尚未被允许后台运行（忽略电池优化），切到其他应用可能被系统限制联网/播放；请回到课序点「去授权」允许后台运行")
+                }
+                LocalApi.postJson("/api/android/video/requests/$requestId/progress", body)
+            } catch (_: Throwable) {
+                // 提示失败不影响播放。
+            }
+        }, "video-battery-hint").start()
+    }
+
+    private fun updateVideoNotification(percent: Int) {
+        val clamped = percent.coerceIn(0, 100)
+        // 重载页面续播时进度可能短暂回退，通知栏保持单调递增。
+        if (clamped <= lastNotifiedPercent) return
+        lastNotifiedPercent = clamped
+        notifyForeground(clamped)
+    }
+
+    private fun finishActiveVideo(requestId: String) {
+        if (activeVideoId.get() != requestId) return
+        val player = videoPlayer
+        videoPlayer = null
+        activeVideoId.set(null)
+        try {
+            player?.release()
+        } catch (_: Throwable) {
+            // ignore
+        }
+        releaseWakeLock()
+        currentVideoTitle = ""
+        lastNotifiedPercent = -1
+        notifyForeground(null)
+    }
+
+    private fun cancelActiveVideo() {
+        val player = videoPlayer ?: return
+        player.cancel()
+    }
+
+    private fun acquireWakeLock() {
+        if (wakeLock?.isHeld == true) return
+        try {
+            val power = getSystemService(Context.POWER_SERVICE) as PowerManager
+            wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "iChaoxingBoard:video").apply {
+                setReferenceCounted(false)
+                acquire(4 * 60 * 60 * 1000L)
+            }
+        } catch (_: Throwable) {
+            // 获取 WakeLock 失败时仍尝试播放。
+        }
+        // 同时持有 WifiLock，避免锁屏/后台时 Wi-Fi 休眠导致视频缓冲卡住。
+        try {
+            val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+            } else {
+                @Suppress("DEPRECATION")
+                WifiManager.WIFI_MODE_FULL_HIGH_PERF
+            }
+            val lock = wifiLock ?: wifi.createWifiLock(mode, "iChaoxingBoard:video-wifi").apply {
+                setReferenceCounted(false)
+                wifiLock = this
+            }
+            if (!lock.isHeld) lock.acquire()
+        } catch (_: Throwable) {
+            // 个别 ROM 不允许 WifiLock 时忽略。
+        }
+    }
+
+    private fun releaseWakeLock() {
+        try {
+            if (wakeLock?.isHeld == true) wakeLock?.release()
+        } catch (_: Throwable) {
+            // ignore
+        }
+        wakeLock = null
+        try {
+            if (wifiLock?.isHeld == true) wifiLock?.release()
+        } catch (_: Throwable) {
+            // ignore
+        }
+        wifiLock = null
     }
 
     private fun startNodeBackend() {
@@ -103,6 +293,7 @@ class NodeService : Service() {
             Os.setenv("PORT", PORT.toString(), true)
             Os.setenv("NODE_PATH", projectDir.absolutePath, true)
             Os.setenv("DESKTOP_NOTIFY", "0", true)
+            Os.setenv("STUDY_ANDROID_SHELL", "1", true)
 
             Log.i(TAG, "starting embedded Node backend on 127.0.0.1:$PORT")
             val code = NodeRunner.startNodeWithArguments(arrayOf("node", mainJs.absolutePath))
@@ -130,9 +321,28 @@ class NodeService : Service() {
         }
     }
 
+    override fun onDestroy() {
+        pollExecutor?.shutdownNow()
+        pollExecutor = null
+        val player = videoPlayer
+        videoPlayer = null
+        activeVideoId.set(null)
+        if (player != null) {
+            try {
+                player.release()
+            } catch (_: Throwable) {
+                // ignore
+            }
+        }
+        releaseWakeLock()
+        mainHandler.removeCallbacksAndMessages(null)
+        super.onDestroy()
+    }
+
     companion object {
         const val PORT = 8787
         const val ACTION_RETRY = "cn.openwtu.ichaoxingboard.action.RETRY_NODE"
+        const val ACTION_STOP_VIDEO = "cn.openwtu.ichaoxingboard.action.STOP_VIDEO"
         const val STATE_STOPPED = "stopped"
         const val STATE_STARTING = "starting"
         const val STATE_EXITED = "exited"

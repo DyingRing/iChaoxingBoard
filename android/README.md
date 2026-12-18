@@ -14,9 +14,11 @@ Android 端不是第二套业务实现，而是桌面代码的兼容壳：
 | --- | --- |
 | `scripts/build-android-node.mjs` | esbuild 把 `server/src/index.ts` 打包为 `assets/nodejs-project/main.js`，并复制 `web/dist` 与字体映射表 |
 | `scripts/prepare-android-node-runtime.sh` | 下载 `fogtape/nodejs-mobile` v24.22.1-0 **full** 运行时（lite 不含 `node:sqlite`），提取 arm64 `libnode.so` 与头文件 |
-| `NodeService.kt` | Android 14+ `specialUse` 前台服务；复制 assets 到 `filesDir`，注入环境变量，启动 Node 线程 |
+| `NodeService.kt` | Android 14+ `specialUse` 前台服务；复制 assets 到 `filesDir`，注入环境变量，启动 Node 线程；后台轮询挂课请求并用隐藏 WebView 播放 |
 | `NodeRunner.kt` + `cpp/native-lib.cpp` | JNI 调用 `node::Start` |
 | `MainActivity.kt` | 等待 `/api/health` 就绪后加载全屏 WebView |
+| `VideoBackgroundPlayer.kt` + `assets/study-video-player.js` | 后台隐藏 WebView 挂课：不挂载窗口、无悬浮窗，注入 Cookie 打开学习通章节页，触发页面播放器真实播放并回传进度/结果 |
+| `LocalApi.kt` | 访问本机 `127.0.0.1:8787` 的轻量 HTTP 工具 |
 
 ### 启动状态机
 
@@ -71,6 +73,8 @@ android/app/build/outputs/apk/release/app-release.apk
 ## 运行时行为
 
 - 首次启动请求通知权限（Android 13+），`NodeService` 以前台服务保持后端存活。
+- 后台保持：应用启动时若尚未加入电池优化白名单，会弹窗引导「允许课序后台运行」（`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` → 系统“忽略电池优化”授权），并提供「自启动设置」跳转国产 ROM 的自启动/后台管理页（小米、华为/荣耀、OPPO/一加、vivo、魅族、三星）；授权后 `MainActivity.onResume` 会提示“已允许课序后台运行”。返回键菜单里的「后台保活设置」可随时重新打开该引导。
+- 挂课播放期间 `NodeService` 同时持有 `PARTIAL_WAKE_LOCK` 与 `WifiLock`（避免锁屏/后台时 Wi-Fi 休眠导致缓冲卡住）；若未加入电池优化白名单，任务日志会提示“课序尚未被允许后台运行”。
 - 本地 API 固定 `http://127.0.0.1:8787`；WebView 不访问外部桌面地址。
 - 学习通登录/扫码页面在 WebView 内打开；站外链接交给系统浏览器。
 - 返回键：WebView 有历史时后退，否则弹出“刷新页面 / 退出应用”。
@@ -97,6 +101,10 @@ android/app/build/outputs/apk/release/app-release.apk
 - `libnode.so` 体积大，APK 约 37 MB；后续可评估剥离调试信息或按 ABI 拆分。
 - 仅打包 `arm64-v8a`；32 位设备需自行补 `armeabi-v7a` 的 `libnode.so` 并在 `build.gradle.kts` 放开 ABI。
 - 桌面 `notify-send` 在手机上关闭（`DESKTOP_NOTIFY=0`），改用页面通知与 IM/Webhook/邮件通道。
+- 视频挂课在 Android 上使用**后台隐藏 WebView**真实播放：后端 `processVideo` 检测到 `STUDY_ANDROID_SHELL=1` 后创建播放请求，常驻的 `NodeService` 在后台轮询 `/api/android/video/pending`；发现请求后直接用服务内的隐藏 WebView（`VideoBackgroundPlayer`，不挂载窗口、不需要 `SYSTEM_ALERT_WINDOW`）加载章节页，注入 Cookie 后由页面自带播放器原生上报进度。为应对后台限制做了三层兜底：重写 WebView 可见性判断、页面内伪造 `document.hidden/visibilityState` 并拦截 `visibilitychange`、原生侧每 1.2 秒通过 `evaluateJavascript` 驱动页面 tick 恢复播放并上报进度；播放期间持有 `PARTIAL_WAKE_LOCK`。默认 1 倍速真实播放，可在通知栏查看进度或点“停止挂课”。
+- 播放停滞自动恢复：`currentTime` 超过 30 秒无进展时区分「被暂停 / 缓冲卡住 / 播放无响应」，每 10 秒自动 `play()`、轻微回退 `currentTime` 触发重新缓冲/解码恢复，并在任务日志里记录“正在自动尝试恢复”；持续 3 分钟仍无进展则上报 `stalled`，原生侧自动重新加载章节页（利用学习通已保存进度续播）最多 2 次；若超过 100 秒收不到任何页面消息（JS 被冻结），原生看门狗也会重载章节页，重载次数用尽才标为可重试失败。
+- **桌面 UA 必需**：学习通检测到 Android UA 时会走移动端/App 内播放逻辑，页面不再发送网页端 `/multimedia/log` 上报（实测安卓 UA 下 0 次上报、`isPassed` 永远为 false，视频播完也无法通过）；隐藏 WebView 显式设置桌面 Chrome UA（`VideoBackgroundPlayer.DESKTOP_UA`）后，页面按桌面网页播放器行为在 0s / 约 60s / 结束各上报一次，结束那次响应即 `isPassed:true`。
+- 后台隐藏 WebView 仍依赖厂商系统策略：部分 ROM 在锁屏或极端省电模式下可能暂停 WebView/网络或强制限制后台媒体，**必须**在首次启动时允许“课序后台运行（忽略电池优化）”，国产 ROM 还需在自启动/后台管理里允许课序自启动与后台活动；未授权时任务日志与失败文案会给出提示。WebView 渲染进程若被系统回收，`VideoBackgroundPlayer` 会在收到 `onRenderProcessGone` 时重建隐藏 WebView 并续播。如个别机型播放仍停滞，需真机日志再针对性调整。
 
 ## 签名
 
@@ -106,3 +114,13 @@ android/app/build/outputs/apk/release/app-release.apk
 - 最低系统：Android 10（API 29）
 - 目标系统：Android 14（API 34）
 - versionName `2.0.0` / versionCode `2`
+
+
+## PR #2 视频桥安全与并发补充
+
+- `/api/android/video/*` 仅在 Android 壳（`STUDY_ANDROID_SHELL=1`）且请求头 `X-Study-Bridge-Token` 等于 `NodeService` 每实例随机生成的 `STUDY_ANDROID_BRIDGE_TOKEN` 时可用；普通本机应用无法读取播放配置/Cookie。
+- `StudyBridge.post(payload, nonce)` 只接受注入脚本的每实例 nonce，且仅接受 `mooc1.chaoxing.com` / `mooc2-ans.chaoxing.com` / `mooc1-api.chaoxing.com` / `mooc2.chaoxing.com` 页面；`passed` 还要求进度接近完整，章节最终仍需服务端回查。
+- `NodeService` 最多同时管理 2 个隐藏 WebView 播放槽位；播放请求有 2 小时超时（`STUDY_VIDEO_MAX_WAIT_MS`），automation 取消会联动停止对应 Android 请求。
+- 默认 `auto` 模式优先走 Node 的 fanya 风格直接协议（`STUDY_VIDEO_MODE=auto`），仅 direct 失败时回退到 Android WebView；`STUDY_VIDEO_CONCURRENCY` 控制 direct 并发。
+
+- 账号退出/登录失效/用户名变化时，NodeService 会取消当前隐藏播放并清理 WebView `CookieManager`。

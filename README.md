@@ -56,7 +56,14 @@ Android 端**不含第二套业务实现**。Kotlin 只负责前台服务、JNI 
 
 > **默认安全模式**：所有 AI 自动作答默认只保存草稿，不提交试卷或作业。只有在“设置 → AI 答题”显式打开“允许 AI 自动提交”后，最后一步才会自动交卷。
 
-- **章节任务点**：阅读（`readv2`）、文档（`job/document`）、视频/音频进度上报、直播时长、章节测验。
+- **章节任务点**：阅读（`readv2`）、文档（`job/document`）、视频/音频真实播放、直播时长、章节测验。
+- **视频/音频**：优先使用 fanya 风格直接协议（`STUDY_VIDEO_MODE=direct`，默认 `auto` 会先试 direct，再按环境回退浏览器/Android WebView）上报进度；页面自带播放器真实播放作为兜底。`STUDY_VIDEO_CONCURRENCY` 控制全局视频并发（桌面默认 3、Android 默认 1），`STUDY_AUTOMATION_CONCURRENCY` 控制跨章节 automation worker（默认 2），`STUDY_VIDEO_REPORT_INTERVAL_MS` 控制全局上报间隔（默认 2000ms）。
+  - **桌面端**：通过本机 Edge/Chrome 无头浏览器打开章节页播放；需要本机装有 Edge 或 Chrome，可用 `STUDY_BROWSER_PATH` 指定浏览器路径、`STUDY_VIDEO_SPEED` 设置播放倍速（默认 1 倍速，真实播放约等于视频时长）。
+  - **Android 端**：后端创建挂课播放请求，常驻的 `NodeService` 在后台轮询领取，并在服务内的隐藏 WebView（不显示悬浮窗）中注入已绑定账号的 Cookie 打开章节页，触发页面自带播放器真实播放，播放进度与结果通过本机接口回传（见 `server/src/services/androidVideo.ts`、`android/app/src/main/assets/study-video-player.js`）。
+    - 隐藏 WebView 显式使用**桌面 Chrome UA**：学习通检测到 Android UA 会走移动端/App 内播放逻辑，不再发送网页端 `/multimedia/log` 上报（实测 0 次上报、`isPassed` 永远为 false）；桌面 UA 下页面会按 0s / 约 60s / 结束正常上报，结束那次响应即 `isPassed:true`。
+    - 后台保活：重写 WebView 可见性、页面内伪造 `document.hidden/visibilityState` 并拦截 `visibilitychange`、原生侧每 1.2 秒驱动页面 tick；播放期间持有 `PARTIAL_WAKE_LOCK` 与 `WifiLock`；渲染进程被系统回收时自动重建隐藏 WebView 续播。
+    - 播放停滞自动恢复：进度 30 秒无进展时区分「被暂停 / 缓冲卡住 / 播放无响应」，每 10 秒自动 `play()` 并轻微回退触发重新缓冲；持续 3 分钟仍无进展则自动重载章节页续播（最多 2 次），超过 100 秒无页面消息也会由原生看门狗重载。
+    - 权限引导：首次启动若尚未加入电池优化白名单，会弹窗引导「允许课序后台运行」（忽略电池优化），并提供国产 ROM 的自启动设置入口；授权后即可切到其他应用继续挂课，通知栏显示进度并提供“停止挂课”按钮。
 - **章节测验**：解析题目（兼容 `.TiMu.singleQuesId` 与新版 `.aiArea > .TiMu.newTiMu` 两种结构）→ AI 作答 → 默认保存草稿；开启自动提交后才正式提交并回查章节是否完成。
 - **字体混淆**：解码超星 `cxSecretStyle` 临时字体（纯 Node 的 TrueType `glyf` 解析 + 哈希映射表），避免题干被替换成错字。
 - **空章节**：无任务点或空页面时调用 `studentstudyAjax` 并用课程进度接口多次回查确认；多次回查仍不完成才转人工。
@@ -112,6 +119,8 @@ npm run android:apk
 
 构建需要 JDK 17、Android SDK 34、Build-Tools 34.0.0、NDK `27.3.13750724`、CMake `3.22.1`、Gradle 8.7；首次构建需联网下载 Node 24 移动运行时。详见 [android/README.md](./android/README.md)。
 
+**首次使用请允许后台运行**：打开后若系统尚未允许“忽略电池优化”，会弹窗提示点「去授权」并选择「允许」；小米/华为/OPPO/vivo 等机型建议再点「自启动设置」，把课序设为允许自启动和后台活动。否则切到其他应用或锁屏后，系统可能限制联网/播放导致挂课中断。返回键菜单里的「后台保活设置」可随时重新打开该引导。
+
 ## 命令
 
 | 命令 | 作用 |
@@ -139,7 +148,7 @@ server/src/
     validate.ts         zod 请求校验
     routes/             health·account·sync·dashboard·agenda·tasks·courses·
                         timetable·calendar·blocks·planner·automation·
-                        notifications·settings
+                        notifications·settings·android
   core/
     database.ts         node:sqlite 连接
     schema.ts           建表与迁移
@@ -155,6 +164,8 @@ server/src/
     planner.ts          自动排程与重排
     agenda.ts           待办日程聚合（逾期/今天/未来 N 天/无截止）
     automation.ts       章节自动化队列与逐题作业
+    androidVideo.ts     Android 挂课播放请求队列（供隐藏 WebView 领取/回传进度）
+    browserVideo.ts     桌面端无头 Edge/Chrome 真实播放视频
     exam.ts             考试入口、逐题作答与交卷
     reminders.ts        提醒扫描与去重
     notifier.ts         面板/桌面/IM/邮件/Webhook
@@ -219,6 +230,10 @@ GET    /api/settings
 PATCH  /api/settings/ai
 PATCH  /api/settings/notifications
 PATCH  /api/settings/general
+GET    /api/android/video/pending            Android 壳领取挂课请求
+GET    /api/android/video/requests/:id       获取挂课播放配置
+POST   /api/android/video/requests/:id/progress   回传进度/日志
+POST   /api/android/video/requests/:id/result     回传播放结果
 ```
 
 错误响应统一为 `{ "error": "说明", "code": "validation_error | not_found | conflict | internal_error" }`。

@@ -1,0 +1,416 @@
+(function () {
+  'use strict';
+  var cfg = window.__STUDY_VIDEO_CFG__ || {};
+  var bridge = window.StudyBridge;
+  var bridgeNonce = (typeof __STUDY_BRIDGE_NONCE__ !== 'undefined') ? String(__STUDY_BRIDGE_NONCE__) : '';
+  if (!bridge || typeof bridge.post !== 'function') return;
+  if (window.__STUDY_VIDEO_STARTED__) return;
+  window.__STUDY_VIDEO_STARTED__ = true;
+
+  var requestId = String(cfg.requestId || '');
+  var objectId = String(cfg.objectId || '');
+  var speed = Number(cfg.speed) || 1;
+  if (speed < 0.5) speed = 0.5;
+  if (speed > 4) speed = 4;
+  var mode = cfg.mode === 'direct' ? 'direct' : 'frame';
+
+  var finished = false;
+  var passed = false;
+  var video = null;
+  var lastPercent = -1;
+  var lastProgressAt = 0;
+  var duration = 0;
+  var currentTime = 0;
+  var maxCurrent = 0;
+  var lastAdvanceAt = 0;
+  var startedAt = 0;
+  var endedAt = 0;
+  var lastPausedResumeAt = 0;
+  var lastReportText = '';
+  var tickTimer = 0;
+  // 播放停滞恢复策略：30 秒无进展开始自动恢复，持续 3 分钟仍无进展则上报 stalled 交给原生侧重载章节页。
+  var STALL_SOFT_MS = 30000;
+  var STALL_REPORT_MS = 180000;
+  var RECOVER_INTERVAL_MS = 10000;
+  var RECOVER_REPORT_MS = 30000;
+  var lastRecoverAt = 0;
+  var lastRecoverReportAt = 0;
+
+  // 把页面可见性伪造成「可见」，并忽略 visibilitychange，防止隐藏 WebView 里的播放器自行暂停。
+  function patchVisibility(doc, win) {
+    try {
+      if (!doc || doc.__studyVisiblePatched) return;
+      doc.__studyVisiblePatched = true;
+      var def = function (prop, val) {
+        try { Object.defineProperty(doc, prop, { get: function () { return val; }, configurable: true }); } catch (e) { /* ignore */ }
+      };
+      def('hidden', false);
+      def('visibilityState', 'visible');
+      def('webkitHidden', false);
+      def('webkitVisibilityState', 'visible');
+      try { doc.hasFocus = function () { return true; }; } catch (e) { /* ignore */ }
+      try {
+        var ET = win && win.EventTarget;
+        var proto = ET && ET.prototype;
+        if (proto && proto.addEventListener && !proto.__studyAddWrapped) {
+          var origAdd = proto.addEventListener;
+          proto.addEventListener = function (type) {
+            if (type === 'visibilitychange' || type === 'webkitvisibilitychange') return;
+            return origAdd.apply(this, arguments);
+          };
+          proto.__studyAddWrapped = true;
+        }
+      } catch (e) { /* ignore */ }
+    } catch (e) { /* ignore */ }
+  }
+  patchVisibility(document, window);
+
+  function scheduleTick() {
+    if (finished || tickTimer) return;
+    tickTimer = setTimeout(function () { tickTimer = 0; tick(); }, 1000);
+  }
+
+  function post(obj) {
+    try { bridge.post(JSON.stringify(obj), bridgeNonce); } catch (e) { /* ignore */ }
+  }
+
+  function finish(obj) {
+    if (finished) return;
+    finished = true;
+    try { if (tickTimer) clearTimeout(tickTimer); } catch (e) { /* ignore */ }
+    tickTimer = 0;
+    try { window.__studyVideoTick = null; } catch (e) { /* ignore */ }
+    obj.requestId = requestId;
+    post(obj);
+  }
+
+  function fail(message, extra) {
+    var payload = { event: 'failed', passed: false, message: String(message || '播放失败') };
+    if (extra) {
+      for (var k in extra) {
+        if (Object.prototype.hasOwnProperty.call(extra, k)) payload[k] = extra[k];
+      }
+    }
+    finish(payload);
+  }
+
+  function sendProgress(pct, cur, dur) {
+    post({
+      event: 'progress',
+      requestId: requestId,
+      percent: Math.max(0, Math.min(100, pct)),
+      currentTime: cur || 0,
+      duration: dur || 0
+    });
+  }
+
+  function isLoginPage() {
+    try {
+      var h = String(location.hostname || '').toLowerCase();
+      if (h.indexOf('passport') >= 0) return true;
+      var title = String(document.title || '');
+      if (title && title.indexOf('登录') >= 0 && h.indexOf('chaoxing') >= 0) return true;
+    } catch (e) { /* ignore */ }
+    return false;
+  }
+
+  function failLogin() {
+    fail('学习通登录已失效（页面跳转到登录页），请重新登录后再试');
+  }
+
+  function onReport(text) {
+    if (!text) return;
+    lastReportText = String(text).slice(0, 200);
+    try {
+      var json = JSON.parse(String(text));
+      if (json && (json.isPassed === true || json.pass === true)) {
+        passed = true;
+      }
+    } catch (e) { /* 非 JSON 响应忽略 */ }
+  }
+
+  /** 在视频 iframe 的 window 上挂 XHR / fetch 钩子，捕获播放器原生上报响应。 */
+  function hookNetwork(w) {
+    if (!w || w.__studyVideoHooked) return;
+    w.__studyVideoHooked = true;
+    try {
+      var XHR = w.XMLHttpRequest;
+      if (XHR && XHR.prototype) {
+        var origOpen = XHR.prototype.open;
+        var origSend = XHR.prototype.send;
+        XHR.prototype.open = function (method, url) {
+          try { this.__studyUrl = String(url || ''); } catch (e) { /* ignore */ }
+          return origOpen.apply(this, arguments);
+        };
+        XHR.prototype.send = function () {
+          var xhr = this;
+          try {
+            xhr.addEventListener('load', function () {
+              try {
+                var url = String(xhr.responseURL || xhr.__studyUrl || '');
+                if (url.indexOf('/multimedia/log') >= 0) onReport(xhr.responseText);
+              } catch (e) { /* ignore */ }
+            });
+          } catch (e) { /* ignore */ }
+          return origSend.apply(this, arguments);
+        };
+      }
+    } catch (e) { /* ignore */ }
+    try {
+      if (typeof w.fetch === 'function') {
+        var origFetch = w.fetch;
+        w.fetch = function (input, init) {
+          var p = origFetch.apply(this, arguments);
+          try {
+            p.then(function (resp) {
+              try {
+                var url = String((resp && resp.url) || (typeof input === 'string' ? input : (input && input.url)) || '');
+                if (url.indexOf('/multimedia/log') >= 0 && resp && typeof resp.clone === 'function') {
+                  resp.clone().text().then(onReport).catch(function () {});
+                }
+              } catch (e) { /* ignore */ }
+            }).catch(function () {});
+          } catch (e) { /* ignore */ }
+          return p;
+        };
+      }
+    } catch (e) { /* ignore */ }
+  }
+
+  function findTargetFrame() {
+    var frames = document.querySelectorAll('iframe');
+    for (var i = 0; i < frames.length; i++) {
+      var f = frames[i];
+      var raw = f.getAttribute('data');
+      if (raw) {
+        try {
+          var d = JSON.parse(raw);
+          if (String(d.objectid) === objectId) return f;
+        } catch (e) { /* ignore */ }
+      }
+      try {
+        var src = String(f.getAttribute('src') || '');
+        if (objectId && (src.indexOf('objectid=' + objectId) >= 0 || src.indexOf('objectId=' + objectId) >= 0)) return f;
+      } catch (e) { /* ignore */ }
+    }
+    return null;
+  }
+
+  function scanFrame(deadline) {
+    if (finished) return;
+    if (isLoginPage()) { failLogin(); return; }
+    var frame = findTargetFrame();
+    if (frame) {
+      onFrameFound(frame);
+      return;
+    }
+    if (Date.now() > deadline) {
+      post({ event: 'notfound', requestId: requestId });
+      return;
+    }
+    setTimeout(function () { scanFrame(deadline); }, 500);
+  }
+
+  function onFrameFound(frame) {
+    if (finished) return;
+    var w = null;
+    var d = null;
+    try { w = frame.contentWindow; } catch (e) { /* ignore */ }
+    try { d = frame.contentDocument || (w && w.document); } catch (e) { /* ignore */ }
+    if (!d) {
+      var src = '';
+      try { src = String(frame.getAttribute('src') || frame.src || ''); } catch (e) { /* ignore */ }
+      if (src && src.indexOf('http') === 0) {
+        finish({ event: 'direct', requestId: requestId, url: src });
+      } else {
+        fail('无法访问视频页面（跨域限制）');
+      }
+      return;
+    }
+    waitForVideo(d, w || d.defaultView || window, Date.now() + 20000);
+  }
+
+  function waitForVideo(doc, win, deadline) {
+    if (finished) return;
+    if (isLoginPage()) { failLogin(); return; }
+    var v = null;
+    try { v = doc.querySelector('video'); } catch (e) { /* ignore */ }
+    if (v) {
+      beginPlay(v, win, doc);
+      return;
+    }
+    if (Date.now() > deadline) {
+      fail('视频播放器未加载（未找到 video 元素）');
+      return;
+    }
+    setTimeout(function () { waitForVideo(doc, win, deadline); }, 500);
+  }
+
+  function beginPlay(v, win, doc) {
+    if (finished) return;
+    video = v;
+    patchVisibility(doc || (win && win.document), win);
+    hookNetwork(win);
+    // 也钩住顶层窗口，防止播放器从顶层发起上报。
+    try { if (win !== window) hookNetwork(window); } catch (e) { /* ignore */ }
+    startedAt = Date.now();
+    lastAdvanceAt = startedAt;
+    try { v.muted = true; v.volume = 0; v.defaultMuted = true; } catch (e) { /* ignore */ }
+    try { v.playbackRate = speed; } catch (e) { /* ignore */ }
+    try {
+      var p = v.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch(function () { /* tick 会持续尝试恢复播放 */ });
+      }
+    } catch (e) { /* ignore */ }
+    post({
+      event: 'started',
+      requestId: requestId,
+      duration: (typeof v.duration === 'number' && isFinite(v.duration) && v.duration > 0) ? v.duration : 0
+    });
+    // 原生侧也会通过 evaluateJavascript 直接调用 tick，绕过隐藏页面的定时器节流。
+    window.__studyVideoTick = tick;
+    scheduleTick();
+  }
+
+  function tick() {
+    if (finished) return;
+    if (isLoginPage()) { failLogin(); return; }
+    var v = video;
+    if (!v) {
+      fail('视频元素丢失');
+      return;
+    }
+    var cur = Number(v.currentTime) || 0;
+    var dur = (typeof v.duration === 'number' && isFinite(v.duration) && v.duration > 0) ? v.duration : 0;
+    if (dur > 0) duration = dur;
+    currentTime = cur;
+    if (cur > maxCurrent + 0.25) {
+      maxCurrent = cur;
+      lastAdvanceAt = Date.now();
+    }
+    var paused = !!v.paused;
+    var ended = !!v.ended;
+    var now = Date.now();
+
+    if (duration > 0) {
+      var pct = Math.max(0, Math.min(100, (cur / duration) * 100));
+      var pctFloor = Math.floor(pct);
+      if (pctFloor !== lastPercent || now - lastProgressAt > 5000) {
+        lastPercent = pctFloor;
+        lastProgressAt = now;
+        sendProgress(pct, cur, duration);
+      }
+    }
+
+    if (passed) {
+      finish({
+        event: 'passed',
+        passed: true,
+        requestId: requestId,
+        playedTo: Math.round(cur),
+        duration: Math.round(duration),
+        message: '应用内浏览器真实播放已通过'
+      });
+      return;
+    }
+
+    if (v.error) {
+      fail('视频播放出错（code=' + (v.error.code || 'unknown') + '）', { currentTime: cur, duration: duration });
+      return;
+    }
+
+    if (!paused) {
+      if (speed !== 1 && Math.abs((Number(v.playbackRate) || 1) - speed) > 0.01) {
+        try { v.playbackRate = speed; } catch (e) { /* ignore */ }
+      }
+    } else if (!ended && now - lastPausedResumeAt > 5000) {
+      lastPausedResumeAt = now;
+      try {
+        v.muted = true;
+        var pr = v.play();
+        if (pr && typeof pr.catch === 'function') pr.catch(function () {});
+      } catch (e) { /* ignore */ }
+    }
+
+    // 停滞（暂停 / 缓冲卡住 / 播放无响应）：先自动尝试恢复，持续 3 分钟仍无进展才交给原生侧重载章节页。
+    if (!ended && maxCurrent > 0 && now - lastAdvanceAt > STALL_SOFT_MS) {
+      var stalledFor = now - lastAdvanceAt;
+      var readyState = Number(v.readyState) || 0;
+      var reason = paused ? 'paused' : (readyState < 3 ? 'buffering' : 'unresponsive');
+      if (now - lastRecoverAt > RECOVER_INTERVAL_MS) {
+        lastRecoverAt = now;
+        try {
+          v.muted = true;
+          v.volume = 0;
+          v.defaultMuted = true;
+        } catch (e) { /* ignore */ }
+        try {
+          if (paused || readyState < 3) {
+            var pr2 = v.play();
+            if (pr2 && typeof pr2.catch === 'function') pr2.catch(function () {});
+          }
+          // 缓冲卡住或媒体管线疑似停滞：轻微回退触发重新缓冲/解码器恢复（只回退不前进，避免误判为有效进度）。
+          if (cur > 0.1) v.currentTime = Math.max(0, cur - 0.05);
+          if (!paused && readyState >= 3) {
+            var pr3 = v.play();
+            if (pr3 && typeof pr3.catch === 'function') pr3.catch(function () {});
+          }
+        } catch (e) { /* ignore */ }
+      }
+      if (now - lastRecoverReportAt > RECOVER_REPORT_MS) {
+        lastRecoverReportAt = now;
+        var label = reason === 'paused' ? '被暂停' : (reason === 'buffering' ? '缓冲卡住' : '播放无响应');
+        post({
+          event: 'recovering',
+          requestId: requestId,
+          message: '视频播放停顿（' + label + '，停在 ' + Math.round(cur) + '/' + Math.round(duration) + ' 秒），正在自动尝试恢复'
+        });
+      }
+      if (stalledFor > STALL_REPORT_MS) {
+        finish({
+          event: 'stalled',
+          requestId: requestId,
+          reason: reason,
+          currentTime: cur,
+          duration: duration,
+          playedTo: maxCurrent,
+          message: '视频播放停滞（停在 ' + Math.round(cur) + '/' + Math.round(duration) + ' 秒）'
+        });
+        return;
+      }
+    }
+
+    if (ended) {
+      if (!endedAt) endedAt = now;
+      if (now - endedAt > 30000) {
+        fail('视频播放结束但学习通未确认通过（' + Math.round(cur) + '/' + Math.round(duration) + ' 秒）' + (lastReportText ? '：' + lastReportText : '（未捕获到任何 /multimedia/log 上报响应）'), { currentTime: cur, duration: duration });
+        return;
+      }
+    }
+
+    var maxWait = Math.max(120000, duration > 0 ? Math.round(((duration * 1.06) / speed) * 1000) + 90000 : 180000);
+    if (now - startedAt > maxWait) {
+      fail('应用内浏览器播放超时（已播放 ' + Math.round(cur) + '/' + Math.round(duration) + ' 秒）' + (lastReportText ? '：' + lastReportText : '') + '；若刚切到后台，请回到课序允许后台运行（忽略电池优化/自启动）后重试', { currentTime: cur, duration: duration });
+      return;
+    }
+
+    scheduleTick();
+  }
+
+  function boot() {
+    if (finished) return;
+    if (isLoginPage()) { failLogin(); return; }
+    if (mode === 'direct') {
+      waitForVideo(document, window, Date.now() + 20000);
+    } else {
+      scanFrame(Date.now() + 8000);
+    }
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot, false);
+  } else {
+    boot();
+  }
+})();

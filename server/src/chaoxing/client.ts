@@ -6,6 +6,7 @@ import {
   parseTaskResultFromHtml, parseCourseRankingContext, parseCourseRankingResult,
   type ParsedCourse, type ChapterJob, type ParsedMobileTask, type TimetableLesson, type CourseRanking,
 } from './parsers.ts';
+import { isRetryableMethod, parseRetryAfter, retryDelayMs } from './retry.ts';
 
 const AES_KEY = 'u2oh6Vu^HWe4_AES';
 const UA_DESKTOP = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -63,11 +64,13 @@ function sleep(ms: number): Promise<void> { return new Promise((r) => setTimeout
 export class ChaoxingError extends Error {
   status?: number;
   code?: string;
-  constructor(message: string, opts: { status?: number; code?: string } = {}) {
+  retryAfterMs?: number;
+  constructor(message: string, opts: { status?: number; code?: string; retryAfterMs?: number } = {}) {
     super(message);
     this.name = 'ChaoxingError';
     this.status = opts.status;
     this.code = opts.code;
+    this.retryAfterMs = opts.retryAfterMs;
   }
 }
 
@@ -83,6 +86,8 @@ export interface RequestOptions {
   maxRedirects?: number;
   allowRedirect?: boolean;
   mobile?: boolean;
+  /** true 强制允许重试；false 禁止重试；缺省仅 GET/HEAD 重试。 */
+  retry?: boolean;
 }
 
 export interface ChaoxingResponse {
@@ -109,7 +114,7 @@ export class ChaoxingClient {
   isCookiePresent(): boolean { return this.jar.map.size > 0; }
 
   async request(url: string, opts: RequestOptions = {}): Promise<ChaoxingResponse> {
-    const maxAttempts = 3;
+    const maxAttempts = isRetryableMethod(opts.method, opts.retry) ? 3 : 1;
     let lastError: unknown;
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
@@ -119,7 +124,11 @@ export class ChaoxingClient {
         if (error instanceof AuthError) throw error;
         const status = error instanceof ChaoxingError ? error.status : undefined;
         if (attempt >= maxAttempts || (status && status < 500 && status !== 429)) throw error;
-        await sleep(800 * attempt + Math.random() * 500);
+        if (status === 429) this.minIntervalMs = Math.min(2000, Math.max(600, Math.round(this.minIntervalMs * 1.5)));
+        await sleep(retryDelayMs(attempt, {
+          status,
+          retryAfterMs: error instanceof ChaoxingError ? error.retryAfterMs : undefined,
+        }));
       }
     }
     throw lastError;
@@ -168,9 +177,15 @@ export class ChaoxingClient {
         }
         continue;
       }
-      if (res.status === 429) throw new ChaoxingError('学习通限流（429），稍后自动重试', { status: 429, code: 'rate_limited' });
+      if (res.status === 429 || res.status === 503) {
+        const retryAfterMs = parseRetryAfter(res.headers.get('retry-after'));
+        throw new ChaoxingError(res.status === 429 ? '学习通限流（429），稍后自动重试' : '学习通暂时不可用（503），稍后自动重试', {
+          status: res.status, code: res.status === 429 ? 'rate_limited' : 'temporarily_unavailable', retryAfterMs,
+        });
+      }
       if (res.status >= 500) throw new ChaoxingError(`学习通服务异常（HTTP ${res.status}）`, { status: res.status });
       const text = await res.text();
+      if (this.minIntervalMs > 320) this.minIntervalMs = Math.max(320, this.minIntervalMs - 20);
       return { status: res.status, finalUrl: currentUrl, text, headers: res.headers };
     }
     throw new ChaoxingError('重定向次数过多');
@@ -193,7 +208,7 @@ export class ChaoxingClient {
     let res: ChaoxingResponse;
     try {
       res = await this.request('https://passport2.chaoxing.com/fanyalogin', {
-        method: 'POST', body: form,
+        method: 'POST', body: form, retry: true,
         headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' },
         allowRedirect: false, maxRedirects: 0,
       });
@@ -247,7 +262,7 @@ export class ChaoxingClient {
   async pollQrCodeStatus(uuid: string, enc: string): Promise<any> {
     const form = new URLSearchParams({ enc, uuid, doubleFactorLogin: '0', forbidotherlogin: '0' });
     const res = await this.request('https://passport2.chaoxing.com/getauthstatus/v2', {
-      method: 'POST', body: form,
+      method: 'POST', body: form, retry: true,
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
         'X-Requested-With': 'XMLHttpRequest',

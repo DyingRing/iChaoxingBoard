@@ -108,3 +108,13 @@
 - 新增 `server/src/services/agenda.ts#buildAgenda`：按北京时间将有效未完成任务分为 overdue / today / upcoming(未来 N 天) / unscheduled；过滤已完成、忽略和 inactive；计数与排序稳定。
 - 新增 `GET /api/agenda?days=7&courseId=`（`server/src/api/routes/agenda.ts`），供前端后续日程/今日聚合调用。
 - 新增 `server/src/tests/agenda.test.ts` fixture；当前测试 28/28。
+
+
+## 已落地（v2 Phase 4 第三批）
+
+- 新增 `server/src/chaoxing/retry.ts`：
+  - `parseRetryAfter` 支持秒数与 HTTP 日期，统一限制上限；
+  - `retryDelayMs` 指数退避 + 抖动，429 加倍；
+  - `isRetryableMethod`：GET/HEAD 默认可重试，POST 默认一次，显式 `retry` 可覆盖。
+- `ChaoxingClient.request`：429/503 读取 `Retry-After`，限流时提高最小请求间隔，成功后逐步恢复；登录与扫码状态 POST 显式 `retry: true`，作业/考试提交等 POST 默认不自动重试。
+- 新增 `server/src/tests/retry.test.ts` 3 条测试；当前 31/31 通过。

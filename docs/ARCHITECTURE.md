@@ -84,6 +84,8 @@ Android 侧只有壳：`NodeService`（前台服务）通过 JNI 调用 `node::S
 
 章节任务按类型分派：`video` / `audio` / `document` / `read` / `live` / `work`（章节测验）。未知类型直接转人工，不做猜测。
 
+`services/chapterProgress.ts` 汇总任务点结果（`done` / `awaiting` / `manual` / `failed`）：单个任务点失败不再中断整章，结尾把“可自动重试”与“需人工”分开说明；`failed` 对应队列 `failed` 状态，`manual` 对应 `manual_required`，`awaiting` 对应 `awaiting_submit`。
+
 ## 题型识别
 
 `chaoxing/parsers.ts#classifyQuestionType` 是**唯一**题型分类入口，测验、考试、逐题作业共用：

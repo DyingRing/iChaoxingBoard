@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { all, get, run, logActivity, resolveStaleAutomationJobs, resolveOlderManualJobs } from '../db.ts';
 import type { CourseRow, TaskRow } from '../types.ts';
 import { getChaoxingClient } from './session.ts';
-import { ChaoxingClient } from '../chaoxing/client.ts';
+import { AuthError, ChaoxingClient } from '../chaoxing/client.ts';
 import type { ChapterJob, ParsedCourse } from '../chaoxing/parsers.ts';
 import { classifyQuestionType, cleanText, parseDeadline } from '../chaoxing/parsers.ts';
 import { decodeFontText } from '../chaoxing/fontDecoder.ts';
@@ -18,6 +18,7 @@ import { reviewDraftWithPro } from './ai/review.ts';
 import { answerQuestion, normalizeAnswer } from './ai/answer.ts';
 import { extractImageUrls } from '../chaoxing/images.ts';
 import { ManualRequired, AwaitingSubmit } from './errors.ts';
+import { chapterOutcome, describeChapterSummary, summarizeChapterPoints, type ChapterPointResult } from './chapterProgress.ts';
 import { processExam } from './exam.ts';
 export { askAi, reviewDraftWithPro };
 
@@ -770,11 +771,10 @@ async function runChapterJob(job: AutomationJob, client: ChaoxingClient): Promis
   }
   appendLog(job.id, `发现 ${jobs.length} 个待处理任务点`);
   let processed = 0;
-  const blockers: string[] = [];
-  let awaitingCount = 0;
-  let manualCount = 0;
+  const results: ChapterPointResult[] = [];
   for (const chapterJob of jobs) {
     const label = `${chapterJob.type} · ${chapterJob.name}`;
+    const key = String(chapterJob.jobid || `${chapterJob.type}:${chapterJob.name}`);
     appendLog(job.id, `开始处理 ${label}`);
     try {
       if (chapterJob.type === 'video' || chapterJob.type === 'audio') {
@@ -790,24 +790,24 @@ async function runChapterJob(job: AutomationJob, client: ChaoxingClient): Promis
       } else {
         throw new ManualRequired(`暂不支持的任务点类型：${label}`);
       }
+      results.push({ key, label, outcome: 'done' });
       processed++;
       jobProgress(job.id, 15 + Math.round((processed / jobs.length) * 75));
     } catch (error) {
+      if (error instanceof AuthError) throw error;
       if (error instanceof ManualRequired) {
-        manualCount++;
-        blockers.push(`${label}（${error.message}）`);
+        results.push({ key, label, outcome: 'manual', message: error.message });
         appendLog(job.id, `转人工：${label} — ${error.message}`);
-        processed++;
-        continue;
-      }
-      if (error instanceof AwaitingSubmit) {
-        awaitingCount++;
-        blockers.push(`${label}（${error.message}）`);
+      } else if (error instanceof AwaitingSubmit) {
+        results.push({ key, label, outcome: 'awaiting', message: error.message });
         appendLog(job.id, `等待手动提交：${label} — ${error.message}`);
-        processed++;
-        continue;
+      } else {
+        // 单个任务点失败不再中断整章：记录后继续，失败项在结尾给出可重试提示。
+        results.push({ key, label, outcome: 'failed', message: (error as Error).message });
+        appendLog(job.id, `失败（可重试）：${label} — ${(error as Error).message}`);
       }
-      throw error;
+      processed++;
+      jobProgress(job.id, 15 + Math.round((processed / jobs.length) * 75));
     }
   }
   // 重新读取章节完成状态
@@ -817,13 +817,13 @@ async function runChapterJob(job: AutomationJob, client: ChaoxingClient): Promis
     appendLog(job.id, '学习通已确认章节完成');
     return;
   }
-  if (blockers.length > 0) {
-    if (awaitingCount > 0 && manualCount === 0) {
-      throw new AwaitingSubmit(`答案已保存为草稿，等待手动提交：${blockers.join('；').slice(0, 240)}`);
-    }
-    throw new ManualRequired(`已处理其余任务点；仍需人工：${blockers.join('；').slice(0, 240)}`);
-  }
-  if (point && !point.completed) throw new ManualRequired('任务点已执行，但学习通尚未标记为完成，请稍后刷新或手动检查');
+  const summary = summarizeChapterPoints(results);
+  const outcome = chapterOutcome(summary);
+  const detail = describeChapterSummary(summary).slice(0, 260);
+  if (outcome === 'done') throw new ManualRequired(`任务点已执行，但学习通尚未标记章节完成：${detail}；请稍后刷新或手动检查`);
+  if (outcome === 'awaiting') throw new AwaitingSubmit(detail);
+  if (outcome === 'retryable') throw new Error(detail);
+  throw new ManualRequired(`已处理其余任务点；${detail}`);
 }
 
 async function processJob(job: AutomationJob, client: ChaoxingClient): Promise<void> {

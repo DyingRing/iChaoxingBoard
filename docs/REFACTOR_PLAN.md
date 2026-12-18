@@ -64,7 +64,7 @@ scripts/                # 构建与运行时准备脚本
 - [x] 增加 API 契约测试 `server/src/tests/api.test.ts`（health/task/validation/settings）。
 - 进度：Phase 1 基本完成，`npm run check` 通过（25/25 单测、前端构建）。
 
-### Phase 2：前端 v2 设计与页面重构（Phase 2A 完成，Phase 2B 进行中）
+### Phase 2：前端 v2 设计与页面重构（Phase 2A/2B/2C 完成）
 
 目标：不换技术栈，重做设计系统和页面结构，覆盖桌面/手机/极窄屏。
 
@@ -73,8 +73,8 @@ scripts/                # 构建与运行时准备脚本
 - [ ] App 壳继续整理：路由、加载态、全局错误、Toast、主题抽层（移动端导航与更多面板已完成）。
 - [ ] 重做 ConnectPage：扫码/密码/Cookie 三模式、窄屏全宽卡片、二维码状态机、可访问性。
 - [x] 重做/优化 TodayPage：桌面双栏、手机单列卡片流、极窄屏安全布局（PR #1 已提供，后续继续视觉统一）。
-- [ ] 重做 Tasks / Courses / CourseDetail / Calendar / Automation / Settings 页面（Tasks 筛选面板、Courses 卡片进度、Calendar 标题已统一；其余待继续）。
-- [ ] 响应式验收：320/375/768/1280 四个宽度无横向溢出、可操作。
+- [x] 重做 Tasks / Courses / CourseDetail / Calendar / Automation / Settings 页面：统一 PageHeader、筛选面板、课程进度/卡片、自动化状态卡、设置面板与窄屏规则。
+- [x] 响应式验收：320/375/768/1280 × 6 路由共 24 组合无横向溢出，见 `docs/RESPONSIVE_AUDIT.md`。
 - [ ] 保留所有现有 API 行为与任务操作，不回归。
 
 ### Phase 3：Android 壳收尾

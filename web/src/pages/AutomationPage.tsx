@@ -101,6 +101,7 @@ export default function AutomationPage() {
   return (
     <div className="page">
       <PageHeader
+        eyebrow="自动化"
         title="自动化流水线"
         description="章节任务点、阅读、文档、视频与章节测验可以交给后台；答题需要先配置 AI 接口。默认所有 AI 作答只保存草稿、不自动交卷，由你核对后手动提交；遇到验证码等限制会停下来提醒接管。"
         actions={<>
@@ -117,12 +118,12 @@ export default function AutomationPage() {
       </div>
 
       <div className="auto-status-grid">
-        <div className="auto-status"><b style={{ color: 'var(--blue)' }}>{stats.running}</b><span>正在执行</span></div>
-        <div className="auto-status"><b>{stats.queued}</b><span>排队中</span></div>
-        <div className="auto-status"><b style={{ color: 'var(--green)' }}>{stats.completed}</b><span>已完成</span></div>
-        <div className="auto-status"><b style={{ color: 'var(--blue)' }}>{stats.awaiting_submit}</b><span>待手动提交</span></div>
-        <div className="auto-status"><b style={{ color: 'var(--orange)' }}>{stats.manual_required}</b><span>需要人工</span></div>
-        <div className="auto-status"><b style={{ color: 'var(--orange)' }}>{stats.failed}</b><span>失败</span></div>
+        <div className="auto-status auto-status-blue"><b>{stats.running}</b><span>正在执行</span></div>
+        <div className="auto-status auto-status-neutral"><b>{stats.queued}</b><span>排队中</span></div>
+        <div className="auto-status auto-status-green"><b>{stats.completed}</b><span>已完成</span></div>
+        <div className="auto-status auto-status-blue"><b>{stats.awaiting_submit}</b><span>待手动提交</span></div>
+        <div className="auto-status auto-status-orange"><b>{stats.manual_required}</b><span>需要人工</span></div>
+        <div className="auto-status auto-status-orange"><b>{stats.failed}</b><span>失败</span></div>
       </div>
 
       <div className="content-grid">
@@ -143,7 +144,7 @@ export default function AutomationPage() {
                 const Icon = meta.icon;
                 const open = expanded.has(job.id);
                 return (
-                  <div className="auto-item" key={job.id}>
+                  <div className={cx('auto-item', `auto-item-${job.status}`)} key={job.id}>
                     <div className="auto-item-top">
                       <div style={{ minWidth: 0 }}>
                         <div className="auto-item-title">
@@ -185,7 +186,7 @@ export default function AutomationPage() {
             <div className="panel-head"><h3 className="panel-title">最近完成 <small>{stats.completed} 项</small></h3></div>
             <div className="panel-body flush">
               {finished.length === 0 ? <div className="empty-state" style={{ padding: '25px 18px' }}><p>完成的任务会记录在这里。</p></div> : finished.map((job) => (
-                <div className="auto-item" key={job.id}>
+                <div className={cx('auto-item', `auto-item-${job.status}`)} key={job.id}>
                   <div className="auto-item-top">
                     <div style={{ minWidth: 0 }}>
                       <div className="auto-item-title" style={{ color: 'var(--muted)' }}><CircleCheck size={15} color="var(--green)" style={{ verticalAlign: -3, marginRight: 6 }} />{job.title}</div>

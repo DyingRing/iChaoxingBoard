@@ -156,6 +156,7 @@ export default function SettingsPage() {
   return (
     <div className="page narrow">
       <PageHeader
+        eyebrow="偏好"
         title="设置"
         description="所有凭据只保存在本机加密保险库中；从这里控制同步频率、可用时间、AI 答题与提醒通道。"
       />

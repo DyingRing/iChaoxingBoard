@@ -860,3 +860,54 @@ body { overflow-x: clip; }
   .filter-panel .filters .search-box { flex: 1 1 100%; }
   .filter-panel .filters .inline-select { flex: 1 1 140px; }
 }
+
+/* ===================== v2 automation / settings ===================== */
+.auto-status-grid { gap: 12px; }
+.auto-status { position: relative; border-radius: 16px; padding: 14px 15px; background: var(--paper-2); box-shadow: 0 2px 0 rgba(16,24,39,0.03); overflow: hidden; }
+.auto-status::after { content: ''; position: absolute; left: 0; top: 12px; bottom: 12px; width: 3px; border-radius: 99px; background: var(--line-strong); }
+.auto-status-blue::after { background: var(--blue); }
+.auto-status-green::after { background: var(--green); }
+.auto-status-orange::after { background: var(--orange); }
+.auto-status-blue b { color: var(--blue); }
+.auto-status-green b { color: var(--green); }
+.auto-status-orange b { color: var(--orange); }
+.auto-status b { font-size: 24px; }
+.auto-status span { display: block; margin-top: 2px; }
+
+.info-banner { border-radius: 16px; padding: 14px 16px; line-height: 1.65; }
+.auto-item { transition: background 140ms ease; }
+.auto-item:hover { background: color-mix(in srgb, var(--blue-soft) 30%, transparent); }
+.auto-item-manual_required, .auto-item-failed { border-left: 3px solid var(--orange); }
+.auto-item-awaiting_submit { border-left: 3px solid var(--blue); }
+.auto-item-running { border-left: 3px solid var(--blue); }
+.auto-log { border-radius: 12px; }
+
+.settings-layout { gap: 22px; }
+.settings-nav button { border-radius: 12px; transition: background 140ms, color 140ms; }
+.settings-panel { border-radius: 22px; padding: 24px 25px; box-shadow: 0 8px 28px rgba(16,24,39,0.05); }
+.settings-panel h2 { font-size: 24px; letter-spacing: -0.02em; }
+.settings-section { gap: 13px; }
+
+@media (max-width: 1180px) {
+  .auto-status-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 720px) {
+  .auto-status-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .auto-status { padding: 12px 13px; }
+  .auto-item { padding: 13px 14px; }
+  .auto-actions { gap: 6px; }
+  .auto-actions .auto-log-link { margin-left: 0; }
+  .info-banner { padding: 12px 13px; font-size: 11.5px; }
+  .settings-panel { padding: 18px 16px; border-radius: 20px; }
+  .settings-nav { padding-bottom: 4px; gap: 4px; }
+  .settings-nav button { padding: 8px 11px; border-radius: 99px; }
+}
+@media (max-width: 380px) {
+  .auto-status-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+  .auto-status { padding: 10px 11px; border-radius: 13px; }
+  .auto-status b { font-size: 21px; }
+  .auto-item { padding: 12px; }
+  .auto-item-title { font-size: 12px; }
+  .settings-panel { padding: 15px 13px; }
+  .info-banner { flex-direction: column; gap: 6px; }
+}

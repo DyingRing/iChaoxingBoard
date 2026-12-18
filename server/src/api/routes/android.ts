@@ -1,4 +1,6 @@
+import crypto from 'node:crypto';
 import { Router } from 'express';
+import { isAndroidShell } from '../../services/androidVideo.ts';
 import {
   finishAndroidVideo,
   getAndroidVideoConfig,
@@ -8,6 +10,18 @@ import {
 
 /** Android 壳专用的本机接口：轮询播放请求、取 Cookie 配置、回传进度与结果。 */
 export const androidRouter = Router();
+
+/** 仅 Android 壳的每实例随机 token 可访问；普通本地客户端/桌面端无法读取播放配置与 Cookie。 */
+function requireAndroidBridge(req: any, res: any, next: any) {
+  const expected = process.env.STUDY_ANDROID_BRIDGE_TOKEN || '';
+  if (!isAndroidShell() || !expected) return res.status(404).json({ error: 'not_found' });
+  const provided = String(req.header('x-study-bridge-token') || '');
+  const a = Buffer.from(provided);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return res.status(403).json({ error: 'forbidden' });
+  return next();
+}
+androidRouter.use('/android/video', requireAndroidBridge);
 
 androidRouter.get('/android/video/pending', (_req, res) => {
   res.json({ request: listPendingAndroidVideo() });

@@ -1,0 +1,235 @@
+import type { ChaoxingClient } from '../chaoxing/client.ts';
+import type { ChapterJob } from '../chaoxing/parsers.ts';
+import type { CourseRow } from '../types.ts';
+import { buildVideoEnc, isVideoPassed, normalizePlayTime, normalizeVideoDuration } from './videoProgress.ts';
+import { getVideoRateLimiter } from './videoScheduler.ts';
+
+/**
+ * 直接协议播放入口，参考 chaoxing-fanya 的 study_video/video_progress_log：
+ * 不依赖页面播放器，直接按学习通视频状态接口拿 duration/dtoken，再按本地时间推进
+ * playingTime 调用 /multimedia/log。桌面端和 Android 都可以用，适合做并发池。
+ */
+
+const VIDEO_HEADERS = {
+  Referer: 'https://mooc1.chaoxing.com/ananas/modules/video/index.html',
+  Origin: 'https://mooc1.chaoxing.com',
+};
+
+export interface DirectVideoOptions {
+  client: ChaoxingClient;
+  course: CourseRow;
+  job: ChapterJob;
+  speed?: number;
+  onProgress?: (percent: number, info: { currentTime: number; duration: number }) => void;
+  onLog?: (line: string) => void;
+  /** 测试可缩短间隔；默认 30–90 秒随机，与 fanya 一样避免上报过密。 */
+  reportMinSeconds?: number;
+  reportMaxSeconds?: number;
+  tickMs?: number;
+  /** 最大 403 重试次数。 */
+  maxForbiddenRetries?: number;
+}
+
+export interface DirectVideoResult {
+  passed: boolean;
+  duration: number;
+  playedTo: number;
+  message: string;
+  forbidden?: boolean;
+}
+
+interface VideoStatus {
+  duration: number;
+  dtoken: string;
+  status: string;
+}
+
+function rawField(job: ChapterJob, ...keys: string[]): unknown {
+  for (const key of keys) {
+    const value = (job.raw as any)?.[key] ?? (job.raw as any)?.property?.[key];
+    if (value !== undefined && value !== null) return value;
+  }
+  return undefined;
+}
+
+function otherInfoOf(job: ChapterJob): string {
+  return job.otherinfo || String(rawField(job, 'otherInfo', 'otherinfo') || '');
+}
+
+/** fanya 的 rt 规则：任务自带 rt 优先，否则从 otherinfo 的 -rt_1/-rt_d 推断。 */
+export function resolveVideoRtCandidates(job: ChapterJob): Array<string | undefined> {
+  const rawRt = rawField(job, 'rt');
+  const explicit = rawRt !== undefined && rawRt !== null ? String(rawRt).trim() : '';
+  const info = otherInfoOf(job);
+  const match = info.match(/-rt_([1d])(?:[^a-z0-9]|$)/i);
+  const inferred = match ? (match[1].toLowerCase() === 'd' ? '0.9' : '1') : undefined;
+  if (explicit) return [explicit];
+  if (inferred) return [inferred, inferred === '0.9' ? '1' : '0.9'];
+  // 观察到的页面请求使用 0.9 与 1 两个取值；未知时两种都试。
+  return ['0.9', '1'];
+}
+
+export function buildDirectLogUrl(input: {
+  course: CourseRow; job: ChapterJob; uid: string; dtoken: string;
+  playingTime: number; duration: number; rt?: string; dtype?: 'Video' | 'Audio';
+  now?: number;
+}): string {
+  const { course, job, uid, dtoken, duration } = input;
+  const params = new URLSearchParams({
+    clazzId: String(course.class_id),
+    playingTime: String(Math.round(input.playingTime)),
+    duration: String(Math.round(duration)),
+    clipTime: `0_${Math.round(duration)}`,
+    objectId: String(job.objectid || ''),
+    otherInfo: otherInfoOf(job),
+    courseId: String(course.source_id),
+    jobid: String(job.jobid),
+    userid: String(uid),
+    isdrag: '3',
+    view: 'pc',
+    enc: buildVideoEnc({
+      clazzId: String(course.class_id), uid, jobid: String(job.jobid),
+      objectId: String(job.objectid || ''), playingTime: Math.round(input.playingTime), duration: Math.round(duration),
+    }),
+    dtype: input.dtype || 'Video',
+  });
+  if (input.rt) params.set('rt', input.rt);
+  const face = rawField(job, 'videoFaceCaptureEnc');
+  const attDuration = rawField(job, 'attDuration');
+  const attDurationEnc = rawField(job, 'attDurationEnc');
+  if (face) params.set('videoFaceCaptureEnc', String(face));
+  if (attDuration !== undefined && attDuration !== null && String(attDuration) !== '') params.set('attDuration', String(attDuration));
+  if (attDurationEnc) params.set('attDurationEnc', String(attDurationEnc));
+  params.set('_t', String(input.now ?? Date.now()));
+  return `https://mooc1.chaoxing.com/mooc-ans/multimedia/log/a/${encodeURIComponent(course.cpi || '')}/${encodeURIComponent(dtoken)}?${params.toString()}`;
+}
+
+export async function fetchVideoStatus(client: ChaoxingClient, job: ChapterJob): Promise<VideoStatus> {
+  const fid = client.jar.get('fid') || '';
+  const res = await client.request(
+    `https://mooc1.chaoxing.com/ananas/status/${encodeURIComponent(String(job.objectid || ''))}?k=${encodeURIComponent(fid)}&flag=normal`,
+    { headers: VIDEO_HEADERS },
+  );
+  if (res.status >= 400) throw new Error(`视频状态接口不可用（HTTP ${res.status}）`);
+  let info: any;
+  try { info = JSON.parse(res.text); } catch { throw new Error('视频状态接口返回异常'); }
+  if (String(info.status) !== 'success' && info.status !== true) throw new Error(`视频状态不可用：${info.status || '未知'}`);
+  const duration = normalizeVideoDuration(info.duration);
+  const dtoken = String(info.dtoken || info.token || '');
+  if (!duration) throw new Error('视频状态未返回有效时长');
+  if (!dtoken) throw new Error('视频状态未返回 dtoken');
+  return { duration, dtoken, status: String(info.status) };
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export async function playVideoDirect(opts: DirectVideoOptions): Promise<DirectVideoResult> {
+  const { client, course, job } = opts;
+  if (!job.objectid) return { passed: false, duration: 0, playedTo: 0, message: '视频任务缺少 objectid' };
+  const speed = Math.max(0.5, Math.min(4, Number(opts.speed) || 1));
+  let status = await fetchVideoStatus(client, job);
+  let { duration, dtoken } = status;
+  let playTime = normalizePlayTime(rawField(job, 'playTime'), duration);
+  const rts = resolveVideoRtCandidates(job);
+  let rtIndex = 0;
+  let forbiddenRetries = 0;
+  let fatalForbidden = false;
+  const maxForbidden = opts.maxForbiddenRetries ?? 2;
+  const minSeconds = Math.max(0, Number(opts.reportMinSeconds ?? process.env.STUDY_VIDEO_REPORT_MIN_SECONDS ?? 30));
+  const maxSeconds = Math.max(minSeconds, Number(opts.reportMaxSeconds ?? process.env.STUDY_VIDEO_REPORT_MAX_SECONDS ?? 90));
+  const tickMs = Math.max(100, Number(opts.tickMs ?? 1000));
+  const started = Date.now();
+  let lastLogAt = 0;
+
+  const log = (line: string) => opts.onLog?.(line);
+  const report = async (seconds: number) => {
+    await getVideoRateLimiter().wait();
+    const rt = rts[rtIndex % rts.length];
+    const url = buildDirectLogUrl({
+      course, job, uid: String(client.uid), dtoken, playingTime: seconds, duration, rt,
+      dtype: job.type === 'audio' ? 'Audio' : 'Video', now: Date.now(),
+    });
+    const res = await client.request(url, { headers: VIDEO_HEADERS });
+    let json: any = null;
+    try { json = JSON.parse(res.text); } catch { /* non-json */ }
+    return {
+      status: res.status,
+      passed: isVideoPassed(json),
+      message: String(json?.msg || json?.message || (json ? JSON.stringify(json) : res.text) || `HTTP ${res.status}`).slice(0, 180),
+    };
+  };
+
+  const reportPassed = async (seconds: number): Promise<boolean> => {
+    let result = await report(seconds);
+    if (result.passed) return true;
+    if (result.status === 403) {
+      if (forbiddenRetries >= maxForbidden) {
+        fatalForbidden = true;
+        log(`视频上报 403（已重试 ${forbiddenRetries} 次）：${result.message}`);
+        return false;
+      }
+      forbiddenRetries++;
+      // 先尝试另一个 rt；再刷新 status 获取新的 dtoken/duration/playTime（fanya 的 403 恢复）。
+      if (rts.length > 1) rtIndex++;
+      await sleep(2000 + Math.floor(Math.random() * 2000));
+      try {
+        const fresh = await fetchVideoStatus(client, job);
+        duration = fresh.duration;
+        dtoken = fresh.dtoken;
+      } catch (error) {
+        log(`视频状态刷新失败：${(error as Error).message}`);
+      }
+      result = await report(seconds);
+      if (result.passed) return true;
+      log(`视频上报 403 重试仍未通过：${result.message}`);
+      return false;
+    }
+    if (result.status !== 200) {
+      log(`视频上报失败（HTTP ${result.status}）：${result.message}`);
+    }
+    return false;
+  };
+
+  // 和 fanya 一样先尝试当前进度与完整时长；很多任务直接上报完整时长就会通过。
+  if (playTime > 0 && await reportPassed(Math.floor(playTime))) {
+    return { passed: true, duration, playedTo: duration, message: '直接协议进度上报通过（续播）' };
+  }
+  if (await reportPassed(duration)) {
+    return { passed: true, duration, playedTo: duration, message: '直接协议进度上报通过' };
+  }
+  if (fatalForbidden) {
+    return { passed: false, forbidden: true, duration, playedTo: playTime, message: '直接协议上报持续 403，已停止 direct 模式并交由兜底播放' };
+  }
+
+  let lastProgress = -1;
+  let nextReportAt = Date.now() + (minSeconds + Math.random() * (maxSeconds - minSeconds)) * 1000;
+  while (playTime < duration) {
+    const now = Date.now();
+    await sleep(tickMs);
+    playTime = Math.min(duration, playTime + ((Date.now() - now) * speed) / 1000);
+    if (playTime > lastProgress) {
+      lastProgress = playTime;
+      opts.onProgress?.(Math.min(100, (playTime / duration) * 100), { currentTime: playTime, duration });
+    }
+    if (Date.now() >= nextReportAt || playTime >= duration) {
+      if (await reportPassed(Math.floor(playTime))) {
+        return { passed: true, duration, playedTo: duration, message: '直接协议进度上报通过' };
+      }
+      if (fatalForbidden) {
+        return { passed: false, forbidden: true, duration, playedTo: playTime, message: '直接协议上报持续 403，已停止 direct 模式并交由兜底播放' };
+      }
+      lastLogAt = playTime;
+      nextReportAt = Date.now() + (minSeconds + Math.random() * (maxSeconds - minSeconds)) * 1000;
+    }
+    const maxWait = Math.max(120_000, ((duration * 1.1) / speed) * 1000 + 90_000);
+    if (Date.now() - started > maxWait) {
+      return { passed: false, duration, playedTo: playTime, message: `直接协议播放超时（${Math.round(playTime)}/${duration} 秒）` };
+    }
+  }
+  // 到末尾再确认一次；fanya 说明最后一轮经常需要重发。
+  if (await reportPassed(duration)) {
+    return { passed: true, duration, playedTo: duration, message: '直接协议进度上报通过' };
+  }
+  return { passed: false, duration, playedTo: duration, message: `直接协议上报结束但学习通未确认通过（最后一次进度 ${Math.round(lastLogAt)}/${duration} 秒）` };
+}
+

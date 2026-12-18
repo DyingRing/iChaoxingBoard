@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { all, get, run } from '../../db.ts';
 import { enqueueAllChapters, enqueueTask, submitHomeworkDirect } from '../../services/automation.ts';
+import { cancelAndroidVideosForJob } from '../../services/androidVideo.ts';
 import { nowIso } from '../../time.ts';
 import type { TaskRow } from '../../types.ts';
 
@@ -46,9 +47,10 @@ router.post('/automation/homework/:taskId/submit', async (req, res) => {
 router.post('/automation/jobs/:id/cancel', (req, res) => {
   const job = get<any>('SELECT * FROM automation_jobs WHERE id = ?', req.params.id);
   if (!job) return res.status(404).json({ error: '任务不存在' });
-  if (job.status === 'queued') {
-    run("UPDATE automation_jobs SET status = 'cancelled', finished_at = ? WHERE id = ?", nowIso(), job.id);
-    return res.json({ ok: true });
+  if (job.status === 'queued' || job.status === 'running') {
+    run("UPDATE automation_jobs SET status = 'cancelled', message = ?, finished_at = ? WHERE id = ?", '已取消', nowIso(), job.id);
+    const cancelledVideos = cancelAndroidVideosForJob(Number(job.id), '自动化任务已取消');
+    return res.json({ ok: true, cancelledVideos });
   }
-  res.status(409).json({ error: '正在执行的任务无法中途取消，请等待当前步骤结束' });
+  res.status(409).json({ error: '当前任务已经结束，无法取消' });
 });

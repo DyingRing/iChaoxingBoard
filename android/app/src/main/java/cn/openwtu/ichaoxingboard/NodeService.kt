@@ -23,7 +23,8 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicReference
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * 前台服务：把同一份 Node 后端复制到应用私有目录并在本地 127.0.0.1:8787 运行，
@@ -33,16 +34,17 @@ import java.util.concurrent.atomic.AtomicReference
 class NodeService : Service() {
     private val started = AtomicBoolean(false)
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val activeVideoId = AtomicReference<String?>(null)
+    // 多槽位：Android 上同时后台播放多个视频（隐藏 WebView 内存较重，默认限制 2 个）。
+    private val videoPlayers = ConcurrentHashMap<String, VideoBackgroundPlayer>()
+    private val activeVideoIds = ConcurrentHashMap.newKeySet<String>()
+    private val videoProgress = ConcurrentHashMap<String, Int>()
     private var pollExecutor: ScheduledExecutorService? = null
-    private var videoPlayer: VideoBackgroundPlayer? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
-    private var currentVideoTitle = ""
-    private var lastNotifiedPercent = -1
 
     override fun onCreate() {
         super.onCreate()
+        if (bridgeToken.isEmpty()) bridgeToken = UUID.randomUUID().toString()
         createChannel()
         val notification = buildNotification()
         if (Build.VERSION.SDK_INT >= 34) {
@@ -100,7 +102,7 @@ class NodeService : Service() {
             Notification.Builder(this)
         }
         val text = if (videoPercent != null) {
-            "后台挂课：$currentVideoTitle（${videoPercent.coerceIn(0, 100)}%）"
+            "后台挂课：${videoPlayers.size} 个视频（${videoPercent.coerceIn(0, 100)}%）"
         } else {
             "本地 Node 后端运行中"
         }
@@ -142,7 +144,7 @@ class NodeService : Service() {
 
     /** 在后台轮询线程中调用：发现挂课请求后交给主线程用隐藏 WebView 在后台播放。 */
     private fun pollVideoPending() {
-        if (activeVideoId.get() != null) return
+        if (activeVideoIds.size >= MAX_CONCURRENT_VIDEOS) return
         val body = LocalApi.get("/api/android/video/pending", 1200) ?: return
         val requestId: String
         var title = ""
@@ -154,30 +156,33 @@ class NodeService : Service() {
             return
         }
         if (requestId.isEmpty()) return
-        if (!activeVideoId.compareAndSet(null, requestId)) return
+        if (!activeVideoIds.add(requestId)) return
         val displayTitle = title.ifBlank { "视频挂课" }
         mainHandler.post {
-            if (activeVideoId.get() != requestId) return@post
+            if (!activeVideoIds.contains(requestId) || videoPlayers.containsKey(requestId)) return@post
             startVideoPlayer(requestId, displayTitle)
         }
     }
 
     private fun startVideoPlayer(requestId: String, title: String) {
-        if (videoPlayer != null) return
-        currentVideoTitle = title
-        lastNotifiedPercent = -1
         acquireWakeLock()
         val player = VideoBackgroundPlayer(
             context = this,
             requestId = requestId,
             title = title,
-            onProgress = { percent -> mainHandler.post { updateVideoNotification(percent) } },
+            onProgress = { percent -> mainHandler.post { updateVideoNotification(requestId, percent) } },
             onFinished = { mainHandler.post { finishActiveVideo(requestId) } },
         )
-        videoPlayer = player
-        updateVideoNotification(0)
+        videoPlayers[requestId] = player
+        videoProgress[requestId] = 0
+        notifyForeground(aggregateVideoPercent())
         player.start()
         warnIfBatteryRestricted(requestId)
+    }
+
+    private fun aggregateVideoPercent(): Int? {
+        val values = videoProgress.values.filter { it > 0 }
+        return if (values.isEmpty()) 0 else values.maxOrNull()?.coerceIn(0, 100)
     }
 
     /** 未加入电池优化白名单时，把提示写进任务日志，方便用户知道为什么切后台会被停。 */
@@ -201,33 +206,30 @@ class NodeService : Service() {
         }, "video-battery-hint").start()
     }
 
-    private fun updateVideoNotification(percent: Int) {
-        val clamped = percent.coerceIn(0, 100)
-        // 重载页面续播时进度可能短暂回退，通知栏保持单调递增。
-        if (clamped <= lastNotifiedPercent) return
-        lastNotifiedPercent = clamped
-        notifyForeground(clamped)
+    private fun updateVideoNotification(requestId: String, percent: Int) {
+        videoProgress[requestId] = percent.coerceIn(0, 100)
+        notifyForeground(aggregateVideoPercent())
     }
 
     private fun finishActiveVideo(requestId: String) {
-        if (activeVideoId.get() != requestId) return
-        val player = videoPlayer
-        videoPlayer = null
-        activeVideoId.set(null)
+        val player = videoPlayers.remove(requestId)
+        videoProgress.remove(requestId)
+        activeVideoIds.remove(requestId)
         try {
             player?.release()
         } catch (_: Throwable) {
             // ignore
         }
-        releaseWakeLock()
-        currentVideoTitle = ""
-        lastNotifiedPercent = -1
-        notifyForeground(null)
+        if (videoPlayers.isEmpty()) {
+            releaseWakeLock()
+            notifyForeground(null)
+        } else {
+            notifyForeground(aggregateVideoPercent())
+        }
     }
 
     private fun cancelActiveVideo() {
-        val player = videoPlayer ?: return
-        player.cancel()
+        videoPlayers.values.toList().forEach { it.cancel() }
     }
 
     private fun acquireWakeLock() {
@@ -294,6 +296,7 @@ class NodeService : Service() {
             Os.setenv("NODE_PATH", projectDir.absolutePath, true)
             Os.setenv("DESKTOP_NOTIFY", "0", true)
             Os.setenv("STUDY_ANDROID_SHELL", "1", true)
+            Os.setenv("STUDY_ANDROID_BRIDGE_TOKEN", bridgeToken, true)
 
             Log.i(TAG, "starting embedded Node backend on 127.0.0.1:$PORT")
             val code = NodeRunner.startNodeWithArguments(arrayOf("node", mainJs.absolutePath))
@@ -324,16 +327,10 @@ class NodeService : Service() {
     override fun onDestroy() {
         pollExecutor?.shutdownNow()
         pollExecutor = null
-        val player = videoPlayer
-        videoPlayer = null
-        activeVideoId.set(null)
-        if (player != null) {
-            try {
-                player.release()
-            } catch (_: Throwable) {
-                // ignore
-            }
-        }
+        videoPlayers.values.toList().forEach { try { it.release() } catch (_: Throwable) { /* ignore */ } }
+        videoPlayers.clear()
+        videoProgress.clear()
+        activeVideoIds.clear()
         releaseWakeLock()
         mainHandler.removeCallbacksAndMessages(null)
         super.onDestroy()
@@ -343,6 +340,11 @@ class NodeService : Service() {
         const val PORT = 8787
         const val ACTION_RETRY = "cn.openwtu.ichaoxingboard.action.RETRY_NODE"
         const val ACTION_STOP_VIDEO = "cn.openwtu.ichaoxingboard.action.STOP_VIDEO"
+        private const val MAX_CONCURRENT_VIDEOS = 2
+
+        /** 每个 NodeService 实例一个随机值，由 JNI 传给 Node，仅供 LocalApi 使用。 */
+        @Volatile
+        var bridgeToken: String = ""
         const val STATE_STOPPED = "stopped"
         const val STATE_STARTING = "starting"
         const val STATE_EXITED = "exited"

@@ -2,6 +2,7 @@ package cn.openwtu.ichaoxingboard
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -17,6 +18,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import org.json.JSONObject
 import java.net.URLEncoder
+import java.util.UUID
 import java.util.concurrent.Executors
 
 /**
@@ -43,6 +45,7 @@ class VideoBackgroundPlayer(
         Thread(runnable, "video-bg-net").apply { isDaemon = true }
     }
     private val cookieManager = CookieManager.getInstance()
+    private val bridgeNonce = UUID.randomUUID().toString()
     private val scriptSource: String = try {
         context.assets.open("study-video-player.js").bufferedReader(Charsets.UTF_8).use { it.readText() }
     } catch (_: Throwable) {
@@ -103,8 +106,8 @@ class VideoBackgroundPlayer(
             useWideViewPort = true
             javaScriptCanOpenWindowsAutomatically = false
             allowFileAccess = false
-            allowContentAccess = true
-            mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+            allowContentAccess = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             builtInZoomControls = false
             displayZoomControls = false
             mediaPlaybackRequiresUserGesture = false
@@ -288,14 +291,21 @@ class VideoBackgroundPlayer(
             put("speed", speed)
             put("mode", if (directMode) "direct" else "frame")
         }
-        val js = "(function(){window.__STUDY_VIDEO_CFG__=" + cfg.toString() + ";" + scriptSource + "})();"
+        val js = "(function(){var __STUDY_BRIDGE_NONCE__=" + JSONObject.quote(bridgeNonce) + ";" +
+            "window.__STUDY_VIDEO_CFG__=" + cfg.toString() + ";" + scriptSource + "})();"
         view.evaluateJavascript(js, null)
+    }
+
+    private fun isAllowedBridgePage(): Boolean {
+        val host = try { Uri.parse(webView?.url.orEmpty()).host?.lowercase() } catch (_: Throwable) { null } ?: return false
+        return host == "mooc1.chaoxing.com" || host == "mooc2-ans.chaoxing.com" ||
+            host == "mooc1-api.chaoxing.com" || host == "mooc2.chaoxing.com"
     }
 
     inner class Bridge {
         @JavascriptInterface
-        fun post(payload: String?) {
-            if (payload.isNullOrEmpty()) return
+        fun post(payload: String?, nonce: String?) {
+            if (payload.isNullOrEmpty() || nonce != bridgeNonce || !isAllowedBridgePage()) return
             handler.post {
                 if (!finished && !released) handleMessage(payload)
             }
@@ -355,11 +365,18 @@ class VideoBackgroundPlayer(
                 }
             }
             "passed" -> {
-                succeedResult(
-                    msg.optDouble("playedTo", playedTo),
-                    msg.optDouble("duration", duration),
-                    msg.optString("message", "后台真实播放已通过"),
-                )
+                val claimedPlayed = msg.optDouble("playedTo", playedTo).let { if (it.isFinite()) it else playedTo }
+                val claimedDuration = msg.optDouble("duration", duration).let { if (it.isFinite() && it > 0) it else duration }
+                // 不把远程页面的一句 "passed" 当成唯一真相：至少进度要接近完整，最终仍由章节回查确认。
+                if (claimedDuration <= 0 || claimedPlayed < claimedDuration * 0.8) {
+                    postLog("忽略异常的通过结果（进度 ${Math.round(claimedPlayed)}/${Math.round(claimedDuration)} 秒），继续播放")
+                } else {
+                    succeedResult(
+                        claimedPlayed,
+                        claimedDuration,
+                        msg.optString("message", "后台真实播放已通过"),
+                    )
+                }
             }
             "failed" -> {
                 failResult(

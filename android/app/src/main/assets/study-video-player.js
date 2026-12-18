@@ -2,6 +2,7 @@
   'use strict';
   var cfg = window.__STUDY_VIDEO_CFG__ || {};
   var bridge = window.StudyBridge;
+  var bridgeNonce = (typeof __STUDY_BRIDGE_NONCE__ !== 'undefined') ? String(__STUDY_BRIDGE_NONCE__) : '';
   if (!bridge || typeof bridge.post !== 'function') return;
   if (window.__STUDY_VIDEO_STARTED__) return;
   window.__STUDY_VIDEO_STARTED__ = true;
@@ -70,7 +71,7 @@
   }
 
   function post(obj) {
-    try { bridge.post(JSON.stringify(obj)); } catch (e) { /* ignore */ }
+    try { bridge.post(JSON.stringify(obj), bridgeNonce); } catch (e) { /* ignore */ }
   }
 
   function finish(obj) {

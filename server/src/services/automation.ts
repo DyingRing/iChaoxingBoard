@@ -20,6 +20,8 @@ import { ManualRequired, AwaitingSubmit } from './errors.ts';
 import { chapterOutcome, describeChapterSummary, planChapterPoints, summarizeChapterPoints, type ChapterPointResult } from './chapterProgress.ts';
 import { clearPointStates, loadPointStates, savePointState } from './chapterResume.ts';
 import { playVideoInBrowser } from './browserVideo.ts';
+import { playVideoDirect } from './directVideo.ts';
+import { getVideoConcurrency, mapLimit } from './videoScheduler.ts';
 import { isAndroidShell, playVideoOnAndroid, type AndroidVideoResult } from './androidVideo.ts';
 import { processExam } from './exam.ts';
 export { askAi, reviewDraftWithPro };
@@ -78,11 +80,38 @@ function courseToParsed(course: CourseRow): ParsedCourse {
 async function processVideo(client: ChaoxingClient, course: CourseRow, job: ChapterJob, jobId: number): Promise<void> {
   if (!job.objectid) throw new ManualRequired('视频任务缺少 objectid');
   const otherInfo = job.otherinfo || String((job.raw as any)?.otherInfo || (job.raw as any)?.otherinfo || '');
-  const pointId = otherInfo.match(/nodeId_([^-_\s]+)/)?.[1] || '';
+  const rawKnowledge = String((job.raw as any)?.knowledgeId || (job.raw as any)?.knowledgeid || (job.raw as any)?.knowledge_id || '').trim();
+  const pointId = rawKnowledge || otherInfo.match(/nodeId_([^-_\s]+)/)?.[1] || '';
   if (!pointId) throw new ManualRequired('视频任务缺少章节知识点 ID');
   const speed = Number(process.env.STUDY_VIDEO_SPEED || 1) || 1;
+  const mode = String(process.env.STUDY_VIDEO_MODE || 'auto').toLowerCase();
+  let directError = '';
   let result: AndroidVideoResult & { duration: number; playedTo: number };
-  if (isAndroidShell()) {
+
+  if (mode !== 'browser' && mode !== 'android-webview') {
+    appendLog(jobId, `直接协议上报视频进度（${mode === 'direct' ? '仅 direct' : 'direct 优先'}）`);
+    try {
+      const direct = await playVideoDirect({
+        client, course, job, speed,
+        onProgress: (percent) => jobProgress(jobId, 20 + Math.round(percent * 0.75)),
+        onLog: (line) => appendLog(jobId, line),
+      });
+      if (direct.passed) {
+        appendLog(jobId, `直接协议上报通过（${Math.round(direct.playedTo)}/${Math.round(direct.duration)} 秒）`);
+        return;
+      }
+      directError = direct.message;
+      appendLog(jobId, `直接协议未通过：${direct.message}`);
+      if (mode === 'direct') throw new Error(direct.message);
+    } catch (error) {
+      if (error instanceof AuthError) throw error;
+      if (mode === 'direct') throw error;
+      directError = (error as Error).message;
+      appendLog(jobId, `直接协议失败，切换兜底：${directError}`);
+    }
+  }
+
+  if (mode === 'android-webview' || (mode === 'auto' && isAndroidShell())) {
     appendLog(jobId, '使用应用内浏览器真实播放视频（Android WebView，由页面播放器原生上报进度）');
     result = await playVideoOnAndroid({
       cookies: client.jar.toJSON(),
@@ -91,6 +120,7 @@ async function processVideo(client: ChaoxingClient, course: CourseRow, job: Chap
       objectId: String(job.objectid),
       title: job.name || '视频任务',
       speed,
+      jobId,
       onProgress: (percent) => jobProgress(jobId, 20 + Math.round(percent * 0.75)),
       onLog: (line) => appendLog(jobId, line),
     });
@@ -106,7 +136,7 @@ async function processVideo(client: ChaoxingClient, course: CourseRow, job: Chap
       onLog: (line) => appendLog(jobId, line),
     });
   }
-  if (!result.passed) throw new Error(result.message);
+  if (!result.passed) throw new Error(directError ? `${directError}；兜底失败：${result.message}` : result.message);
   appendLog(jobId, `视频真实播放已通过（观看至 ${Math.round(result.playedTo)}/${Math.round(result.duration)} 秒）`);
 }
 
@@ -761,18 +791,23 @@ async function runChapterJob(job: AutomationJob, client: ChaoxingClient): Promis
   if (skipped > 0) appendLog(job.id, `断点续跑：跳过 ${skipped} 个上次已成功的任务点`);
   let processed = 0;
   const results: ChapterPointResult[] = [];
-  for (const chapterJob of jobs) {
+  const pendingItems = jobs.map((chapterJob) => {
     const label = `${chapterJob.type} · ${chapterJob.name}`;
     const key = String(chapterJob.jobid || `${chapterJob.type}:${chapterJob.name}`);
     const plan = planned.find((item) => item.key === key);
-    if (plan?.skip) {
-      results.push({ key, label, outcome: 'done' });
-      savePointState(task.id, { key, label, outcome: 'done' });
-      processed++;
-      jobProgress(job.id, 15 + Math.round((processed / jobs.length) * 75));
-      continue;
-    }
+    return { chapterJob, label, key, skip: Boolean(plan?.skip) };
+  });
+  for (const item of pendingItems) {
+    if (!item.skip) continue;
+    results.push({ key: item.key, label: item.label, outcome: 'done' });
+    savePointState(task.id, { key: item.key, label: item.label, outcome: 'done' });
+    processed++;
+    jobProgress(job.id, 15 + Math.round((processed / jobs.length) * 75));
+  }
+  const executePoint = async (item: (typeof pendingItems)[number]): Promise<ChapterPointResult> => {
+    const { chapterJob, label, key } = item;
     appendLog(job.id, `开始处理 ${label}`);
+    let result: ChapterPointResult;
     try {
       if (chapterJob.type === 'video' || chapterJob.type === 'audio') {
         await processVideo(client, course, chapterJob, job.id);
@@ -787,29 +822,38 @@ async function runChapterJob(job: AutomationJob, client: ChaoxingClient): Promis
       } else {
         throw new ManualRequired(`暂不支持的任务点类型：${label}`);
       }
-      results.push({ key, label, outcome: 'done' });
-      processed++;
-      jobProgress(job.id, 15 + Math.round((processed / jobs.length) * 75));
+      result = { key, label, outcome: 'done' };
+      savePointState(task.id, result);
     } catch (error) {
       if (error instanceof AuthError) throw error;
       if (error instanceof ManualRequired) {
-        results.push({ key, label, outcome: 'manual', message: error.message });
-        savePointState(task.id, { key, label, outcome: 'manual', message: error.message });
+        result = { key, label, outcome: 'manual', message: error.message };
         appendLog(job.id, `转人工：${label} — ${error.message}`);
       } else if (error instanceof AwaitingSubmit) {
-        results.push({ key, label, outcome: 'awaiting', message: error.message });
-        savePointState(task.id, { key, label, outcome: 'awaiting', message: error.message });
+        result = { key, label, outcome: 'awaiting', message: error.message };
         appendLog(job.id, `等待手动提交：${label} — ${error.message}`);
       } else {
         // 单个任务点失败不再中断整章：记录后继续，失败项在结尾给出可重试提示。
-        results.push({ key, label, outcome: 'failed', message: (error as Error).message });
-        savePointState(task.id, { key, label, outcome: 'failed', message: (error as Error).message });
+        result = { key, label, outcome: 'failed', message: (error as Error).message };
         appendLog(job.id, `失败（可重试）：${label} — ${(error as Error).message}`);
       }
+      savePointState(task.id, result);
+    } finally {
       processed++;
       jobProgress(job.id, 15 + Math.round((processed / jobs.length) * 75));
     }
+    return result;
+  };
+
+  const runnable = pendingItems.filter((item) => !item.skip);
+  const videoItems = runnable.filter((item) => item.chapterJob.type === 'video' || item.chapterJob.type === 'audio');
+  const otherItems = runnable.filter((item) => item.chapterJob.type !== 'video' && item.chapterJob.type !== 'audio');
+  if (videoItems.length > 1) {
+    appendLog(job.id, `视频任务点并行执行：${videoItems.length} 个，并发上限 ${getVideoConcurrency()}`);
   }
+  const videoResults = await mapLimit(videoItems, getVideoConcurrency(), (item) => executePoint(item));
+  results.push(...videoResults);
+  for (const item of otherItems) results.push(await executePoint(item));
   // 重新读取章节完成状态
   const points = await client.fetchCoursePoints(parsedCourse);
   const point = points.find((p) => p.id === pointId);
@@ -870,6 +914,8 @@ async function drainQueue(): Promise<void> {
       try {
         const client = await getChaoxingClient();
         await processJob(job, client);
+        const stateNow = get<{ status: string }>('SELECT status FROM automation_jobs WHERE id = ?', job.id);
+        if (stateNow?.status === 'cancelled') { appendLog(job.id, '任务已被用户取消'); continue; }
         const task = job.task_id ? get<TaskRow>('SELECT * FROM tasks WHERE id = ?', job.task_id) : undefined;
         if (task) {
           run("UPDATE tasks SET completed = 1, completed_at = ?, completion_source = 'automation', active = 0 WHERE id = ?", nowIso(), task.id);
@@ -881,6 +927,8 @@ async function drainQueue(): Promise<void> {
         logActivity('automation', `自动处理完成：${job.title}`, { jobId: job.id });
         if (getSettingBool('autoPlanEnabled', true)) { try { buildAutoPlan({ trigger: '任务完成后重排' }); } catch { /* ignore */ } }
       } catch (error) {
+        const stateNow = get<{ status: string }>('SELECT status FROM automation_jobs WHERE id = ?', job.id);
+        if (stateNow?.status === 'cancelled') { appendLog(job.id, '任务已取消，后台播放结果已忽略'); continue; }
         const awaiting = error instanceof AwaitingSubmit;
         const manual = error instanceof ManualRequired;
         const status = awaiting ? 'awaiting_submit' : manual ? 'manual_required' : 'failed';

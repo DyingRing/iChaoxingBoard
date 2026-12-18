@@ -19,6 +19,7 @@ object LocalApi {
                 connectTimeout = timeoutMs
                 readTimeout = timeoutMs
                 setRequestProperty("Accept", "application/json")
+                NodeService.bridgeToken.takeIf { it.isNotBlank() }?.let { setRequestProperty("X-Study-Bridge-Token", it) }
             }
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
@@ -43,6 +44,7 @@ object LocalApi {
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                 setRequestProperty("Accept", "application/json")
+                NodeService.bridgeToken.takeIf { it.isNotBlank() }?.let { setRequestProperty("X-Study-Bridge-Token", it) }
             }
             val payload = body.toString().toByteArray(Charsets.UTF_8)
             connection.setFixedLengthStreamingMode(payload.size)

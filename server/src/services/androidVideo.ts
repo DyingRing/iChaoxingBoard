@@ -19,6 +19,10 @@ export interface AndroidVideoOptions {
   speed?: number;
   onProgress?: (percent: number, info: { currentTime: number; duration: number }) => void;
   onLog?: (line: string) => void;
+  /** 可选自动化 job id，用于取消任务时联动停止播放。 */
+  jobId?: number;
+  /** 可选超时毫秒数；默认取 STUDY_VIDEO_MAX_WAIT_MS 或 2 小时。 */
+  timeoutMs?: number;
 }
 
 export interface AndroidVideoResult {
@@ -42,10 +46,13 @@ export interface AndroidVideoConfig {
 interface RequestState extends AndroidVideoConfig {
   createdAt: number;
   claimedAt: number | null;
+  lastSeenAt: number;
+  jobId?: number;
   onProgress?: AndroidVideoOptions['onProgress'];
   onLog?: AndroidVideoOptions['onLog'];
   resolve: (result: AndroidVideoResult) => void;
   nudge: NodeJS.Timeout | null;
+  timeout: NodeJS.Timeout | null;
 }
 
 const requests = new Map<string, RequestState>();
@@ -71,10 +78,13 @@ export function playVideoOnAndroid(opts: AndroidVideoOptions): Promise<AndroidVi
       course: { ...opts.course },
       createdAt: Date.now(),
       claimedAt: null,
+      lastSeenAt: Date.now(),
+      jobId: opts.jobId,
       onProgress: opts.onProgress,
       onLog: opts.onLog,
       resolve,
       nudge: null,
+      timeout: null,
     };
     requests.set(id, state);
     log('已创建安卓播放请求，等待应用端接管挂课');
@@ -90,13 +100,22 @@ export function playVideoOnAndroid(opts: AndroidVideoOptions): Promise<AndroidVi
         log('安卓端正在后台播放视频，等待播放完成');
       }
     }, 15000);
+    state.nudge.unref?.();
+    const timeoutMs = Math.max(30_000, Number(opts.timeoutMs || process.env.STUDY_VIDEO_MAX_WAIT_MS) || 2 * 60 * 60 * 1000);
+    state.timeout = setTimeout(() => {
+      settleAndroidVideo(id, { passed: false, cancelled: false, message: `安卓端播放超时（等待 ${Math.round(timeoutMs / 1000)} 秒），已释放队列` });
+    }, timeoutMs);
+    state.timeout.unref?.();
   });
 }
 
 /** 安卓端轮询：返回最早一个尚未完成（未播放或正在播放）的请求摘要。 */
 export function listPendingAndroidVideo(): { id: string; title: string; objectId: string; knowledgeId: string; createdAt: number; claimed: boolean } | null {
   let picked: RequestState | null = null;
+  const leaseMs = Math.max(30_000, Number(process.env.STUDY_VIDEO_LEASE_MS) || 90_000);
   for (const state of requests.values()) {
+    // 多槽位：已领取且仍在心跳租约内的请求不能再发给另一个 worker。
+    if (state.claimedAt !== null && Date.now() - state.lastSeenAt < leaseMs) continue;
     if (!picked || state.createdAt < picked.createdAt) picked = state;
   }
   if (!picked) return null;
@@ -114,7 +133,10 @@ export function listPendingAndroidVideo(): { id: string; title: string; objectId
 export function getAndroidVideoConfig(id: string): AndroidVideoConfig | null {
   const state = requests.get(id);
   if (!state) return null;
-  if (state.claimedAt === null) state.claimedAt = Date.now();
+  if (state.claimedAt === null || Date.now() - state.lastSeenAt >= Math.max(30_000, Number(process.env.STUDY_VIDEO_LEASE_MS) || 90_000)) {
+    state.claimedAt = Date.now();
+  }
+  state.lastSeenAt = Date.now();
   return {
     id: state.id,
     title: state.title,
@@ -130,6 +152,7 @@ export function getAndroidVideoConfig(id: string): AndroidVideoConfig | null {
 export function updateAndroidVideoProgress(id: string, body: { percent?: number; currentTime?: number; duration?: number; log?: string }): boolean {
   const state = requests.get(id);
   if (!state) return false;
+  state.lastSeenAt = Date.now();
   const log = typeof body.log === 'string' ? body.log.trim() : '';
   if (log) state.onLog?.(log.slice(0, 180));
   const percent = Number(body.percent);
@@ -141,12 +164,12 @@ export function updateAndroidVideoProgress(id: string, body: { percent?: number;
   return true;
 }
 
-/** 安卓端回报最终结果，解除 processVideo 的等待。 */
-export function finishAndroidVideo(id: string, body: { passed?: boolean; message?: string; playedTo?: number; duration?: number; cancelled?: boolean }): boolean {
+function settleAndroidVideo(id: string, body: { passed?: boolean; message?: string; playedTo?: number; duration?: number; cancelled?: boolean }): boolean {
   const state = requests.get(id);
   if (!state) return false;
   requests.delete(id);
   if (state.nudge) clearInterval(state.nudge);
+  if (state.timeout) clearTimeout(state.timeout);
   const result: AndroidVideoResult = {
     passed: Boolean(body.passed),
     duration: Math.max(0, Number(body.duration) || 0),
@@ -158,10 +181,35 @@ export function finishAndroidVideo(id: string, body: { passed?: boolean; message
   return true;
 }
 
+/** 安卓端回报最终结果，解除 processVideo 的等待。 */
+export function finishAndroidVideo(id: string, body: { passed?: boolean; message?: string; playedTo?: number; duration?: number; cancelled?: boolean }): boolean {
+  return settleAndroidVideo(id, body);
+}
+
+/** 主动取消单个 Android 播放请求（通知栏停止、用户取消等）。 */
+export function cancelAndroidVideo(id: string, message = '用户已取消后台播放'): boolean {
+  return settleAndroidVideo(id, { passed: false, cancelled: true, message });
+}
+
+/** 自动化 job 取消时，停掉属于该 job 的所有 Android 播放请求。 */
+export function cancelAndroidVideosForJob(jobId: number, message = '自动化任务已取消'): number {
+  let count = 0;
+  for (const [id, state] of [...requests.entries()]) {
+    if (state.jobId === jobId && settleAndroidVideo(id, { passed: false, cancelled: true, message })) count++;
+  }
+  return count;
+}
+
+/** 清空所有挂起请求（测试/进程退出）。 */
+export function cancelAllAndroidVideos(message = '后台服务停止'): void {
+  for (const id of [...requests.keys()]) settleAndroidVideo(id, { passed: false, cancelled: true, message });
+}
+
 /** 仅测试使用：清空挂起请求（不触发 resolve）。 */
 export function resetAndroidVideoRequestsForTest(): void {
   for (const state of requests.values()) {
     if (state.nudge) clearInterval(state.nudge);
+    if (state.timeout) clearTimeout(state.timeout);
   }
   requests.clear();
 }

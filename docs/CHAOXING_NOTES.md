@@ -101,3 +101,10 @@
 - 统一题型分类：`server/src/chaoxing/parsers.ts#classifyQuestionType`，支持单选/多选/判断/填空/简答/论述/名词解释/计算/程序/材料分析等标签与 type code；测验、考试、逐题作业共用。
 - 独立逐题作业：`parseHomeworkPage` 支持 `completion` / `shortanswer`，不强制要求选项；`processHomework`、`checkHomeworkDraft`、`submitHomeworkDraft` 使用 `isValidHomeworkAnswer` 校验文本答案；`normalizeAnswer` 对文本题透传。
 - 测试：`server/src/tests/automation.test.ts` 新增题型同义词与填空/简答 fixture，当前 27/27 通过。
+
+
+## 已落地（v2 Phase 4 第二批）
+
+- 新增 `server/src/services/agenda.ts#buildAgenda`：按北京时间将有效未完成任务分为 overdue / today / upcoming(未来 N 天) / unscheduled；过滤已完成、忽略和 inactive；计数与排序稳定。
+- 新增 `GET /api/agenda?days=7&courseId=`（`server/src/api/routes/agenda.ts`），供前端后续日程/今日聚合调用。
+- 新增 `server/src/tests/agenda.test.ts` fixture；当前测试 28/28。

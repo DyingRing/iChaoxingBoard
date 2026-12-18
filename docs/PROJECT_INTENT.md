@@ -41,9 +41,10 @@
 ## 当前状态（2026-12-17）
 
 - `master` 已有单套 Node 后端 + React 前端 + 内嵌 Node 的 Android 壳源码。
-- 正在把 Android 运行时从 Node 18.20.4 升级到 Node 24.22.1 完整包；Node 24 库已可编译出 APK。
-- 全项目 v2 重构正在进行：先完成运行时基线，再按 `docs/REFACTOR_PLAN.md` 分阶段重构后端、前端、Android 壳与学习通能力。
-- PR #1（扫码登录、窄屏登录/主页）已合并；PR #2（内嵌 Node 壳）已合并；Node 24 运行时切换尚未提交。
+- Android 运行时已切换到 Node 24.22.1 LTS 完整包（fogtape/nodejs-mobile），APK 约 37 MB，v2 签名通过。
+- 全项目 v2 重构正在进行：按 `docs/REFACTOR_PLAN.md` 分阶段重构后端、前端、Android 壳与学习通能力。
+- PR #1（扫码登录、窄屏登录/主页）已合并；PR #2（内嵌 Node 壳）已合并；Node 24 运行时升级已提交到 master（741db84）。
+- Phase 1 后端路由已拆为领域模块；Phase 2 移动端 5 项底栏与“我的”面板已完成，页面级视觉与极窄屏验收待继续。
 
 ## 明确不做
 

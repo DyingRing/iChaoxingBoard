@@ -56,19 +56,21 @@ scripts/                # 构建与运行时准备脚本
 
 目标：把 `server/src/routes.ts`、启动入口、数据库和领域服务从“能跑”变成可维护架构。
 
-- [ ] `server/src/app.ts`：创建 app、JSON 限制、静态资源、统一错误处理；`bootstrap.ts` 只做进程生命周期。
-- [ ] `server/src/api/index.ts` 挂载领域路由：account、sync、dashboard、tasks、courses、calendar、planner、automation、notifications、settings。
-- [ ] 统一响应与校验：zod schema、错误类型、`route` 包装保持兼容。
-- [ ] `server/src/core/db.ts` 保留 schema 迁移，拆分查询/事务辅助；不得改变表结构兼容性。
-- [ ] 清理 `routes.ts` 单体与重复逻辑；保留所有现有端点路径，方便前端渐进迁移。
+- [x] `server/src/app.ts`：创建 app、JSON 限制、静态资源、统一错误处理；`bootstrap.ts` 只做进程生命周期。
+- [x] `server/src/api/index.ts` 挂载领域路由：account、sync、dashboard、tasks、courses、calendar、planner、automation、notifications、settings。
+- [ ] 统一响应与校验：zod schema、错误类型、`route` 包装保持兼容（公共 `route` 已抽出，zod 校验待补）。
+- [ ] `server/src/core/db.ts` 保留 schema 迁移，拆分查询/事务辅助；不得改变表结构兼容性（当前 db.ts 仍保持原位）。
+- [x] 清理 `routes.ts` 单体并拆为 `server/src/api/routes/*.ts`；保留所有现有端点路径。
 - [ ] 增加 API 契约测试（不依赖真实学习通账号），确保重构前后行为一致。
+- 进度：路由拆分完成，`npm run check` 通过（24/24 单测、前端构建）。
 
 ### Phase 2：前端 v2 设计与页面重构
 
 目标：不换技术栈，重做设计系统和页面结构，覆盖桌面/手机/极窄屏。
 
-- [ ] 新设计 tokens（颜色、字号、间距、圆角、阴影、断点）与基础组件层。
-- [ ] 统一 App 壳：路由、加载态、全局错误、Toast、主题、移动端底部导航（5 项，自动化/设置收纳到“我的”）。
+- [ ] 新设计 tokens（颜色、字号、间距、圆角、阴影、断点）与基础组件层（已追加响应式壳层样式，待正式抽层）。
+- [x] 统一 App 壳：移动端底部导航改为 5 项（今日/任务/课程/日历/我的），“我的”面板收纳自动化/设置/提醒/主题。
+- [ ] App 壳继续整理：路由、加载态、全局错误、Toast、主题抽层。
 - [ ] 重做 ConnectPage：扫码/密码/Cookie 三模式、窄屏全宽卡片、二维码状态机、可访问性。
 - [ ] 重做 TodayPage：桌面双栏、手机单列卡片流、极窄屏安全布局。
 - [ ] 重做 Tasks / Courses / CourseDetail / Calendar / Automation / Settings 页面。

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   Bell, BookOpen, CalendarDays, CheckSquare, ChevronRight, Cloud, Cpu, Inbox, LayoutDashboard,
-  Moon, RefreshCw, Settings, Sun, X, Zap,
+  Moon, RefreshCw, Settings, Sun, UserRound, X, Zap,
 } from 'lucide-react';
 import { useApp } from '../context';
 import { get, post } from '../api';
@@ -21,10 +21,8 @@ const NAV = [
 const MOBILE_NAV = [
   { to: '/', label: '今日', icon: LayoutDashboard, end: true },
   { to: '/tasks', label: '任务', icon: CheckSquare },
-  { to: '/calendar', label: '日程', icon: CalendarDays },
   { to: '/courses', label: '课程', icon: BookOpen },
-  { to: '/automation', label: '自动化', icon: Cpu },
-  { to: '/settings', label: '设置', icon: Settings },
+  { to: '/calendar', label: '日历', icon: CalendarDays },
 ];
 
 const PATH_TITLES: Record<string, string> = {
@@ -38,6 +36,7 @@ export default function Layout() {
   const navigate = useNavigate();
   const [dash, setDash] = useState<DashboardData | null>(null);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [unread, setUnread] = useState(0);
   const lastNotifId = useRef<number | null>(null);
@@ -210,11 +209,50 @@ export default function Layout() {
         <nav className="bottom-nav" aria-label="底部导航">
           {MOBILE_NAV.map((item) => (
             <NavLink key={item.to} to={item.to} end={item.end} className={({ isActive }) => cx(isActive && 'active')}>
-              <item.icon size={18} />
+              <item.icon size={19} />
               <span>{item.label}</span>
             </NavLink>
           ))}
+          <button
+            type="button"
+            className={cx('bottom-more-btn', (currentPath === '/automation' || currentPath === '/settings') && 'active')}
+            onClick={() => setMoreOpen(true)}
+            aria-label="打开我的与更多"
+          >
+            <UserRound size={19} />
+            <span>我的</span>
+          </button>
         </nav>
+
+        {moreOpen && (
+          <div className="more-sheet-backdrop" role="presentation" onClick={() => setMoreOpen(false)}>
+            <section className="more-sheet" role="dialog" aria-modal="true" aria-label="我的与更多" onClick={(e) => e.stopPropagation()}>
+              <div className="more-sheet-head">
+                <div>
+                  <span className="more-kicker">工作台</span>
+                  <h3>我的</h3>
+                </div>
+                <button className="icon-btn" onClick={() => setMoreOpen(false)} aria-label="关闭更多"><X size={18} /></button>
+              </div>
+              <div className="more-sheet-grid">
+                <NavLink to="/automation" className="more-card" onClick={() => setMoreOpen(false)}>
+                  <span className="more-card-icon"><Cpu size={19} /></span>
+                  <div><b>自动化中心</b><small>章节、作业、考试与执行日志</small></div>
+                  <ChevronRight size={16} />
+                </NavLink>
+                <NavLink to="/settings" className="more-card" onClick={() => setMoreOpen(false)}>
+                  <span className="more-card-icon"><Settings size={19} /></span>
+                  <div><b>设置</b><small>AI、提醒、同步与排程</small></div>
+                  <ChevronRight size={16} />
+                </NavLink>
+              </div>
+              <div className="more-sheet-actions">
+                <button className="btn btn-soft" onClick={() => { setMoreOpen(false); setNotifOpen(true); void fetchNotifications(false); }}><Bell size={15} /> 查看提醒</button>
+                <button className="btn btn-ghost" onClick={toggleTheme}>{theme === 'light' ? <Moon size={15} /> : <Sun size={15} />} 切换主题</button>
+              </div>
+            </section>
+          </div>
+        )}
       </div>
     </div>
   );

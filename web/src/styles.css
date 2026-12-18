@@ -805,3 +805,82 @@ a { color: inherit; text-decoration: none; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
 }
+
+/* ===================== v2 responsive shell ===================== */
+body { overflow-x: clip; }
+.bottom-more-btn {
+  flex: 1; border: 0; background: transparent; color: rgba(245,240,228,0.58);
+  font: inherit; font-size: 10px; display: flex; flex-direction: column; align-items: center;
+  justify-content: center; gap: 3px; padding: 5px 2px; border-radius: 10px; cursor: pointer;
+}
+.bottom-more-btn.active { color: var(--amber); background: rgba(255,255,255,0.07); }
+
+@media (max-width: 960px) {
+  .main { padding-bottom: 88px; }
+  .bottom-nav {
+    position: fixed; left: 12px; right: 12px; bottom: calc(10px + env(safe-area-inset-bottom));
+    z-index: 55; display: flex; align-items: stretch; justify-content: space-between; gap: 2px;
+    padding: 6px; border: 1px solid var(--line); border-radius: 24px;
+    background: color-mix(in srgb, var(--paper-2) 92%, transparent);
+    box-shadow: 0 12px 34px rgba(16,24,39,0.16); backdrop-filter: blur(18px);
+  }
+  .bottom-nav a, .bottom-more-btn {
+    flex: 1; min-width: 0; min-height: 48px; padding: 6px 2px; border-radius: 17px;
+    color: var(--muted); font-size: 10.5px; font-weight: 600; letter-spacing: 0.01em;
+    transition: background 150ms, color 150ms, transform 150ms;
+  }
+  .bottom-nav a.active, .bottom-more-btn.active { color: var(--blue-2); background: var(--blue-soft); }
+  .bottom-nav a:active, .bottom-more-btn:active { transform: scale(0.96); }
+  .bottom-nav svg { stroke-width: 2.05; }
+}
+
+.more-sheet-backdrop {
+  position: fixed; inset: 0; z-index: 80; display: flex; align-items: flex-end; justify-content: center;
+  padding: 12px; background: rgba(8, 13, 23, 0.42); backdrop-filter: blur(3px);
+}
+.more-sheet {
+  width: min(520px, 100%); max-height: min(78vh, 620px); overflow: auto;
+  padding: 18px 18px calc(18px + env(safe-area-inset-bottom));
+  border: 1px solid var(--line); border-radius: 26px; background: var(--paper-2);
+  box-shadow: 0 24px 70px rgba(0,0,0,0.28); animation: sheet-up 180ms ease-out both;
+}
+@keyframes sheet-up { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
+.more-sheet-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+.more-sheet-head h3 { margin: 2px 0 0; font-family: var(--font-display); font-size: 24px; }
+.more-kicker { color: var(--muted); font-size: 10px; letter-spacing: 0.14em; }
+.more-sheet-grid { display: grid; gap: 9px; }
+.more-card {
+  display: flex; align-items: center; gap: 12px; padding: 13px 14px;
+  border: 1px solid var(--line); border-radius: 17px; background: var(--paper);
+  transition: border-color 140ms, transform 140ms;
+}
+.more-card:hover { border-color: var(--blue); transform: translateY(-1px); }
+.more-card-icon { width: 40px; height: 40px; flex: 0 0 auto; display: grid; place-items: center; border-radius: 13px; background: var(--blue-soft); color: var(--blue-2); }
+.more-card > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.more-card b { font-size: 14px; }
+.more-card small { color: var(--muted); font-size: 11px; }
+.more-sheet-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.more-sheet-actions .btn { flex: 1; min-width: 130px; justify-content: center; }
+
+@media (max-width: 380px) {
+  .page { padding-left: 12px; padding-right: 12px; }
+  .page-head { align-items: flex-start; gap: 10px; }
+  .page-head h1 { font-size: 24px; }
+  .page-head-actions { gap: 6px; }
+  .page-head-actions .btn { padding-left: 10px; padding-right: 10px; }
+  .stats-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stat-cell { min-width: 0; padding-left: 12px; padding-right: 12px; }
+  .panel-head, .panel-body { padding-left: 12px; padding-right: 12px; }
+  .toolbar, .filters { gap: 6px; }
+  .toolbar .btn, .filters .btn { min-height: 36px; }
+  .connect-panel { padding-left: 12px; padding-right: 12px; }
+  .connect-card { padding-left: 13px; padding-right: 13px; }
+  .bottom-nav { left: 8px; right: 8px; bottom: calc(7px + env(safe-area-inset-bottom)); padding: 5px; border-radius: 22px; }
+  .bottom-nav a, .bottom-more-btn { min-height: 45px; font-size: 10px; }
+  .more-sheet { padding-left: 14px; padding-right: 14px; border-radius: 22px; }
+}
+
+@media (max-width: 720px) {
+  .today-page { padding-bottom: 108px; }
+  .topbar { padding-left: 14px; padding-right: 14px; }
+}

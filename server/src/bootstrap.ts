@@ -1,0 +1,46 @@
+import { createApp } from './app.ts';
+import { HOST, PORT, APP_NAME, APP_VERSION, DATA_DIR } from './config.ts';
+import { getAccountStatus } from './services/session.ts';
+import { syncAll, getSyncStatus } from './services/sync.ts';
+import { startReminderLoop, stopReminderLoop } from './services/reminders.ts';
+import { startAutomationLoop, stopAutomationLoop } from './services/automation.ts';
+import { getSetting, setSetting, logActivity } from './db.ts';
+
+let syncTimer: NodeJS.Timeout | null = null;
+
+function maybeAutoSync(): void {
+  if (!getSetting<boolean>('autoSyncEnabled', true)) return;
+  if (getSyncStatus().inFlight) return;
+  const minutes = Math.max(10, Number(getSetting('syncIntervalMinutes', 30)));
+  const last = Number(getSetting('lastAutoSyncAtMs', 0));
+  if (Date.now() - last < minutes * 60_000) return;
+  if (!getAccountStatus().bound) return;
+  setSetting('lastAutoSyncAtMs', Date.now());
+  void syncAll('auto').catch((error) => console.error('[auto-sync]', error));
+}
+
+/** 启动监听、后台循环和进程信号处理；只在真实服务入口调用。 */
+export function startServer() {
+  const app = createApp();
+  const server = app.listen(PORT, HOST, () => {
+    console.log(`[${APP_NAME}] ${APP_VERSION} listening on http://${HOST}:${PORT}`);
+    console.log(`[data] ${DATA_DIR}`);
+    startReminderLoop(60_000);
+    startAutomationLoop(5000);
+    syncTimer = setInterval(maybeAutoSync, 60_000);
+    setTimeout(maybeAutoSync, 5000);
+    logActivity('system', `服务启动 v${APP_VERSION}`);
+  });
+
+  const shutdown = (signal: string) => {
+    console.log(`\n[${APP_NAME}] ${signal}, shutting down...`);
+    if (syncTimer) clearInterval(syncTimer);
+    stopReminderLoop();
+    stopAutomationLoop();
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 3000);
+  };
+  process.on('SIGINT', () => shutdown('SIGINT'));
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  return server;
+}

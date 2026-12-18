@@ -5,6 +5,7 @@ import { get, patch } from '../api';
 import { useApp } from '../context';
 import type { Course } from '../types';
 import { formatDate, percent, rankPercentLabel } from '../utils';
+import { PageHeader } from '../components/ui';
 
 export default function CoursesPage() {
   const { refreshKey, bump, toast } = useApp();
@@ -35,16 +36,15 @@ export default function CoursesPage() {
 
   return (
     <div className="page">
-      <div className="page-head">
-        <div>
-          <h1>课程</h1>
-          <p>每门课的完成进度、我的班级排名、待办任务和下一场截止都放在这里。排名来自学习通“进度统计”，详细到任务完成、讨论、章节学习和学习天数。</p>
-        </div>
-        <div className="page-head-actions">
+      <PageHeader
+        eyebrow="课程中心"
+        title="课程"
+        description="每门课的完成进度、我的班级排名、待办任务和下一场截止都放在这里。排名来自学习通“进度统计”，详细到任务完成、讨论、章节学习和学习天数。"
+        actions={<>
           <span className="chip blue"><BookOpen size={13} /> {courses.length} 门课程</span>
           <span className="chip amber"><GraduationCap size={13} /> {totalPending} 项待办</span>
-        </div>
-      </div>
+        </>}
+      />
       {error && <div className="inline-error"><span>课程读取失败：{error}</span><button className="btn btn-sm" onClick={load}>重试</button></div>}
       {loading ? (
         <div className="course-grid">{[0, 1, 2, 3].map((i) => <div className="skeleton" key={i} style={{ height: 190, borderRadius: 18 }} />)}</div>
@@ -64,6 +64,7 @@ export default function CoursesPage() {
                     </div>
                     <div className="ring"><span>{pct}%</span></div>
                   </div>
+                  <div className="course-progress" aria-label={`章节完成 ${pct}%`}><i style={{ width: `${pct}%` }} /></div>
                   {typeof c.course_rank === 'number' ? (
                     <div className="course-rank-block">
                       <div className="course-rank-head">

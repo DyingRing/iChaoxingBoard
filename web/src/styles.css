@@ -829,3 +829,34 @@ body { overflow-x: clip; }
   .topbar { padding-left: 14px; padding-right: 14px; }
 }
 .page-eyebrow { margin-bottom: 6px; color: var(--blue-2); font-size: 10px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; }
+
+/* ===================== v2 page patterns ===================== */
+.filter-panel {
+  margin-bottom: 16px; padding: 12px 14px; border: 1px solid var(--line);
+  border-radius: var(--radius-lg); background: color-mix(in srgb, var(--paper-2) 88%, transparent);
+  box-shadow: 0 1px 0 rgba(16,24,39,0.03);
+}
+.filter-panel .toolbar { margin-bottom: 0; }
+.filter-panel .task-status-toolbar { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); }
+.filter-panel .status-tabs { border: 0; background: transparent; padding: 0; gap: 2px; }
+.task-group { overflow: hidden; }
+.task-group .panel-head { background: linear-gradient(90deg, color-mix(in srgb, var(--blue-soft) 55%, transparent), transparent); }
+.task-group .panel-title { display: flex; align-items: center; gap: 8px; }
+
+.course-progress { height: 6px; margin: 12px 0 2px; border-radius: 99px; background: var(--paper-3); overflow: hidden; }
+.course-progress i { display: block; height: 100%; border-radius: inherit; background: var(--course-color, var(--blue)); transition: width 240ms ease; }
+.course-card { transition: transform 160ms ease, border-color 160ms ease, box-shadow 160ms ease; }
+.course-card:hover { transform: translateY(-2px); border-color: var(--course-color, var(--blue)); box-shadow: 0 10px 26px rgba(16,24,39,0.1); }
+.course-hero-v2 { border-radius: var(--radius-xl); }
+.detail-back { margin-bottom: 14px; }
+
+@media (max-width: 720px) {
+  .filter-panel { padding: 10px; border-radius: 18px; }
+  .filter-panel .task-toolbar, .filter-panel .task-status-toolbar { gap: 8px; }
+  .filter-panel .tabs { flex-wrap: nowrap; overflow-x: auto; justify-content: flex-start; scrollbar-width: none; }
+  .filter-panel .tabs::-webkit-scrollbar { display: none; }
+  .filter-panel .tab { flex: 0 0 auto; white-space: nowrap; }
+  .filter-panel .filters { width: 100%; flex-wrap: wrap; }
+  .filter-panel .filters .search-box { flex: 1 1 100%; }
+  .filter-panel .filters .inline-select { flex: 1 1 140px; }
+}

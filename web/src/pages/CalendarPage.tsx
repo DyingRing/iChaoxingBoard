@@ -20,6 +20,7 @@ interface PlannerData {
 
 function dateKey(d: dayjs.Dayjs): string { return d.format('YYYY-MM-DD'); }
 
+import { PageHeader } from '../components/ui';
 export default function CalendarPage() {
   const { refreshKey, bump, toast } = useApp();
   const today = localDateKey();
@@ -131,18 +132,17 @@ export default function CalendarPage() {
 
   return (
     <div className="page">
-      <div className="page-head">
-        <div>
-          <h1>日程与排程</h1>
-          <p>截止时间、课堂和自动排出的学习块都在同一张月历上。完成、新增或延迟任务后，未开始的时段会自动重排。</p>
-        </div>
-        <div className="page-head-actions">
+      <PageHeader
+        eyebrow="日程"
+        title="日程与排程"
+        description="截止时间、课堂和自动排出的学习块都在同一张月历上。完成、新增或延迟任务后，未开始的时段会自动重排。"
+        actions={<>
           <Link className="btn" to="/settings?tab=planner"><Settings2 size={15} /> 可用时间</Link>
           <button className="btn btn-primary" onClick={() => void replan()} disabled={replanning}>
             <RefreshCw size={15} className={replanning ? 'spin' : ''} /> {replanning ? '正在重排' : '重新排程'}
           </button>
-        </div>
-      </div>
+        </>}
+      />
       {error && <div className="inline-error">{error}</div>}
 
       <div className="calendar-layout">

@@ -8,6 +8,7 @@ import { cx, kindLabel, localDateKey } from '../utils';
 import TaskRow from '../components/TaskRow';
 import TaskDrawer from '../components/TaskDrawer';
 import NewTaskModal from '../components/NewTaskModal';
+import { PageHeader } from '../components/ui';
 
 const KIND_TABS = [
   { key: 'all', label: '全部' },
@@ -169,12 +170,11 @@ export default function TasksPage() {
 
   return (
     <div className="page">
-      <div className="page-head">
-        <div>
-          <h1>任务收件箱</h1>
-          <p>作业、考试、章节任务点、课堂活动和通知都被拆成可勾选的条目，按截止时间分组，先处理最近的。</p>
-        </div>
-        <div className="page-head-actions">
+      <PageHeader
+        eyebrow="收件箱"
+        title="任务收件箱"
+        description="作业、考试、章节任务点、课堂活动和通知都被拆成可勾选的条目，按截止时间分组，先处理最近的。"
+        actions={<>
           <button className="btn" onClick={() => {
             setStatus('completed'); setKindTab('all'); searchParams.delete('kind'); setSearchParams(searchParams, { replace: true }); setSort('score');
           }}>
@@ -184,10 +184,11 @@ export default function TasksPage() {
             <Cpu size={15} /> {autoBusy ? '加入中…' : '自动学习全部章节'}
           </button>
           <button className="btn btn-primary" onClick={() => setNewOpen(true)}><Plus size={15} /> 添加待办</button>
-        </div>
-      </div>
+        </>}
+      />
 
-      <div className="toolbar">
+      <section className="filter-panel" aria-label="任务筛选">
+      <div className="toolbar task-toolbar">
         <div className="tabs" role="tablist" aria-label="任务类型">
           {KIND_TABS.map((tab) => (
             <button key={tab.key} role="tab" aria-selected={kindTab === tab.key} className={cx('tab', kindTab === tab.key && 'active')} onClick={() => switchKind(tab.key)}>
@@ -213,8 +214,8 @@ export default function TasksPage() {
         </div>
       </div>
 
-      <div className="toolbar" style={{ marginBottom: 15 }}>
-        <div className="tabs" style={{ border: 0, background: 'transparent', padding: 0, gap: 2 }}>
+      <div className="toolbar task-status-toolbar">
+        <div className="tabs status-tabs" role="tablist" aria-label="任务状态">
           {[['active', '待处理'], ['inbox', '含忽略'], ['completed', '已完成/成绩'], ['ignored', '已忽略'], ['all', '全部']].map(([k, label]) => (
             <button key={k} className={cx('tab', status === k && 'active')} onClick={() => setStatus(k)}>{label}</button>
           ))}
@@ -228,6 +229,7 @@ export default function TasksPage() {
           <span className="section-kicker"><ListFilter size={12} style={{ verticalAlign: -2, marginRight: 5 }} />当前显示 {visible.length} 条</span>
         </div>
       </div>
+      </section>
 
       {status === 'completed' && (
         <div className="grade-strip">
@@ -257,7 +259,7 @@ export default function TasksPage() {
       ) : (
         <div className="stack" style={{ gap: 17 }}>
           {grouped.map((group) => (
-            <section className="panel" key={group.key}>
+            <section className="panel task-group" key={group.key}>
               <div className="panel-head" style={{ paddingBottom: 10 }}>
                 <h3 className="panel-title">
                   <span style={{ width: 8, height: 8, borderRadius: 99, background: group.key === '已逾期' ? 'var(--orange)' : group.key === '今天' ? 'var(--amber)' : group.key === '已完成' ? 'var(--green)' : 'var(--blue)' }} />

@@ -48,8 +48,8 @@ export default function CourseDetailPage() {
 
   return (
     <div className="page narrow">
-      <div style={{ marginBottom: 14 }}><Link className="btn btn-sm" to="/courses"><ArrowLeft size={14} /> 全部课程</Link></div>
-      <section className="course-hero" style={{ '--course-color': c.color } as React.CSSProperties}>
+      <div className="detail-back"><Link className="btn btn-sm" to="/courses"><ArrowLeft size={14} /> 全部课程</Link></div>
+      <section className="course-hero course-hero-v2" style={{ '--course-color': c.color } as React.CSSProperties}>
         <div>
           <h1>{c.name}</h1>
           <p>{c.teacher || '教师未标注'} · 已同步 {c.synced_at ? new Date(c.synced_at).toLocaleDateString('zh-CN') : '—'}</p>

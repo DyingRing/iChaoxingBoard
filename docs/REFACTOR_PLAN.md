@@ -58,11 +58,11 @@ scripts/                # 构建与运行时准备脚本
 
 - [x] `server/src/app.ts`：创建 app、JSON 限制、静态资源、统一错误处理；`bootstrap.ts` 只做进程生命周期。
 - [x] `server/src/api/index.ts` 挂载领域路由：account、sync、dashboard、tasks、courses、calendar、planner、automation、notifications、settings。
-- [ ] 统一响应与校验：zod schema、错误类型、`route` 包装保持兼容（公共 `route` 已抽出，zod 校验待补）。
-- [ ] `server/src/core/db.ts` 保留 schema 迁移，拆分查询/事务辅助；不得改变表结构兼容性（当前 db.ts 仍保持原位）。
+- [x] 统一响应与校验：`HttpError`/`ZodError` 统一错误响应；登录与新建任务使用 zod 校验（其余写接口逐步补齐）。
+- [x] 数据库连接与 schema 初始化拆入 `server/src/core/database.ts` / `schema.ts`，`db.ts` 保留查询/事务辅助。
 - [x] 清理 `routes.ts` 单体并拆为 `server/src/api/routes/*.ts`；保留所有现有端点路径。
-- [ ] 增加 API 契约测试（不依赖真实学习通账号），确保重构前后行为一致。
-- 进度：路由拆分完成，`npm run check` 通过（24/24 单测、前端构建）。
+- [x] 增加 API 契约测试 `server/src/tests/api.test.ts`（health/task/validation/settings）。
+- 进度：Phase 1 基本完成，`npm run check` 通过（25/25 单测、前端构建）。
 
 ### Phase 2：前端 v2 设计与页面重构
 

@@ -4,6 +4,8 @@ import express from 'express';
 import { api } from './api/index.ts';
 import { WEB_DIST, APP_NAME, APP_VERSION } from './config.ts';
 import { AuthError } from './chaoxing/client.ts';
+import { ZodError } from 'zod';
+import { HttpError } from './core/errors.ts';
 
 /** 构造 HTTP 应用；不启动监听、不启动后台定时任务，便于测试和复用。 */
 export function createApp() {
@@ -26,10 +28,11 @@ export function createApp() {
 
   app.use((error: Error, _req: any, res: any, _next: any) => {
     if (res.headersSent) return;
-    const status = error instanceof AuthError ? 401 : (error as any)?.status && Number((error as any).status) < 500 ? Number((error as any).status) : 500;
-    const message = error?.message || '服务内部错误';
+    const status = error instanceof AuthError ? 401 : error instanceof HttpError ? error.status : error instanceof ZodError ? 400 : (error as any)?.status && Number((error as any).status) < 500 ? Number((error as any).status) : 500;
+    const message = error instanceof ZodError ? (error.issues[0]?.message || '请求参数不正确') : (error?.message || '服务内部错误');
     if (status >= 500) console.error('[api]', error);
-    res.status(status).json({ error: message });
+    const code = error instanceof HttpError ? error.code : status === 400 ? 'bad_request' : status === 404 ? 'not_found' : status === 409 ? 'conflict' : 'internal_error';
+    res.status(status).json({ error: message, code });
   });
 
   return app;

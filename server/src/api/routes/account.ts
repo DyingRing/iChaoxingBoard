@@ -3,6 +3,7 @@ import { logActivity } from '../../db.ts';
 import { bindChaoxingAccount, importCookie, getAccountStatus, createQrLogin, pollQrLogin, cancelQrLogin } from '../../services/session.ts';
 import { vault } from '../../vault.ts';
 import { route } from '../shared.ts';
+import { loginSchema, validateBody } from '../validate.ts';
 
 export const accountRouter = Router();
 const router = accountRouter;
@@ -11,10 +12,9 @@ router.get('/account', (_req, res) => {
   res.json({ ...getAccountStatus(), vault: vault.snapshotMasked() });
 });
 
-router.post('/account/login', route(async (req, res) => {
-  const username = String(req.body?.username || '').trim();
-  const password = String(req.body?.password || '');
-  if (!username || !password) return res.status(400).json({ error: '请输入学习通账号和密码' });
+router.post('/account/login', validateBody(loginSchema), route(async (req, res) => {
+  const username = String(req.body.username);
+  const password = String(req.body.password);
   const client = await bindChaoxingAccount(username, password);
   res.json({ ok: true, username, uid: client.uid, message: '登录成功，已加密保存并开始同步' });
 }));

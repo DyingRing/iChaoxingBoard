@@ -5,6 +5,7 @@ import { buildAutoPlan } from '../../services/planner.ts';
 import { nowIso } from '../../time.ts';
 import type { TaskRow } from '../../types.ts';
 import { decorateTask, listTasks, route } from '../shared.ts';
+import { createTaskSchema, validateBody } from '../validate.ts';
 
 export const tasksRouter = Router();
 const router = tasksRouter;
@@ -31,9 +32,8 @@ router.get('/ai-traces/:id', (req, res) => {
   res.json(trace);
 });
 
-router.post('/tasks', (req, res) => {
-  const title = String(req.body?.title || '').trim();
-  if (!title) return res.status(400).json({ error: '任务标题不能为空' });
+router.post('/tasks', validateBody(createTaskSchema), (req, res) => {
+  const title = String(req.body.title);
   const id = `local:${crypto.randomUUID()}`;
   const now = nowIso();
   const deadline = req.body?.deadline ? new Date(req.body.deadline).toISOString() : null;

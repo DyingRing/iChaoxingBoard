@@ -79,12 +79,13 @@ scripts/                # 构建与运行时准备脚本
 
 ### Phase 3：Android 壳收尾
 
-- [ ] Node 24 full 运行时打包与启动参数（无 `--experimental-sqlite` 依赖）。
-- [ ] 前台服务在 Android 14/15 的 `dataSync` 类型与超时策略，通知权限引导。
-- [ ] WebView 错误页、重试、外部链接、学习通站点内打开、下载、返回键、退出。
-- [ ] 首次启动状态、Node 崩溃检测、进程被杀恢复、`filesDir` 数据保留。
+- [x] Node 24 full 运行时打包与启动参数（无 `--experimental-sqlite` 依赖）。
+- [x] 前台服务改为 Android 14+ `specialUse` 类型并声明子类型；避开 `dataSync` 6 小时限制；`largeHeap=true`。
+- [x] WebView 错误页、重新连接、外部链接、学习通站点内打开、下载、返回键与退出菜单已实现。
+- [x] Node 启动状态机（starting/exited/failed）、错误信息、重试动作 `ACTION_RETRY` 与健康检查提前失败；`filesDir` 数据目录不清空。
+- [ ] 真实进程被杀/系统回收后的自动恢复真机验证。
 - [ ] arm64-v8a，16 KB 页面（Node 24 `fogtape` 构建已按 16KB 支持）；APK 体积与签名。
-- [ ] 真机测试（无真机环境时明确标注未验证项）。
+- [ ] 真机测试（无真机环境时明确标注未验证项；当前可验证项：构建、签名、清单、打包内容、Node 24 SQLite 符号）。
 
 ### Phase 4：学习通能力对标与补充
 

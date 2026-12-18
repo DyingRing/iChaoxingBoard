@@ -26,18 +26,38 @@ class NodeService : Service() {
         super.onCreate()
         createChannel()
         val notification = buildNotification()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
-        if (started.compareAndSet(false, true)) {
-            Thread({ startNodeBackend() }, "node-backend").start()
-        }
+        startNodeThread()
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_RETRY) startNodeThread()
+        return START_STICKY
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun startNodeThread() {
+        if (!started.compareAndSet(false, true)) return
+        state = STATE_STARTING
+        lastError = null
+        Thread({
+            try {
+                startNodeBackend()
+                if (state == STATE_STARTING) state = STATE_EXITED
+            } catch (error: Throwable) {
+                state = STATE_FAILED
+                lastError = error.message ?: "Node 后端启动失败"
+                Log.e(TAG, "embedded Node failed", error)
+            } finally {
+                started.set(false)
+            }
+        }, "node-backend").start()
+    }
 
     private fun createChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -87,8 +107,11 @@ class NodeService : Service() {
             Log.i(TAG, "starting embedded Node backend on 127.0.0.1:$PORT")
             val code = NodeRunner.startNodeWithArguments(arrayOf("node", mainJs.absolutePath))
             Log.i(TAG, "embedded Node exited with code $code")
+            if (code != 0) throw IllegalStateException("Node 后端异常退出（退出码 $code）")
         } catch (error: Throwable) {
-            Log.e(TAG, "embedded Node failed", error)
+            state = STATE_FAILED
+            lastError = error.message ?: "Node 后端启动失败"
+            throw error
         }
     }
 
@@ -109,6 +132,18 @@ class NodeService : Service() {
 
     companion object {
         const val PORT = 8787
+        const val ACTION_RETRY = "cn.openwtu.ichaoxingboard.action.RETRY_NODE"
+        const val STATE_STOPPED = "stopped"
+        const val STATE_STARTING = "starting"
+        const val STATE_EXITED = "exited"
+        const val STATE_FAILED = "failed"
+
+        @Volatile var state: String = STATE_STOPPED
+            private set
+
+        @Volatile var lastError: String? = null
+            private set
+
         private const val TAG = "ChaoxingNode"
         private const val CHANNEL_ID = "node_backend"
         private const val NOTIFICATION_ID = 1

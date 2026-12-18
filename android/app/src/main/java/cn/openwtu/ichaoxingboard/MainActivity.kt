@@ -99,14 +99,21 @@ class MainActivity : Activity() {
     private fun retryBackend() {
         retryButton?.visibility = View.GONE
         statusView?.text = "正在重新启动本地 Node 后端…"
-        startBackend()
+        val intent = Intent(this, NodeService::class.java).setAction(NodeService.ACTION_RETRY)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent) else startService(intent)
+        pollBackend()
     }
 
     private fun pollBackend() {
         Thread(Runnable {
             var ready = false
+            var failure: String? = null
             for (i in 0 until 180) {
                 if (destroyed || webView != null) return@Runnable
+                if (NodeService.state == NodeService.STATE_FAILED || NodeService.state == NodeService.STATE_EXITED) {
+                    failure = NodeService.lastError ?: "Node 后端未保持运行"
+                    break
+                }
                 var connection: HttpURLConnection? = null
                 try {
                     connection = URL("$baseUrl/api/health").openConnection() as HttpURLConnection
@@ -131,7 +138,7 @@ class MainActivity : Activity() {
                 if (ready) {
                     showWeb()
                 } else {
-                    statusView?.text = "本地后端启动超时，请再试一次"
+                    statusView?.text = failure ?: "本地后端启动超时，请再试一次"
                     retryButton?.visibility = View.VISIBLE
                 }
             }

@@ -11,7 +11,7 @@ Android 端不再是第二套业务实现，而是桌面代码的兼容壳：
 
 - `scripts/build-android-node.mjs` 用 esbuild 把 `server/src/index.ts` 打包成 `android/app/src/main/assets/nodejs-project/main.js`，同时复制 `web/dist` 和字体映射表。
 - `scripts/prepare-android-node-runtime.sh` 下载 `fogtape/nodejs-mobile` v24.22.1-0 **full** Android 运行时（full 才包含 `node:sqlite`，lite 不包含），提取 `libnode.so`（arm64-v8a）和 Node 头文件。
-- `NodeService`（前台服务）把 assets 复制到 `filesDir/nodejs-project`，设置 `STUDY_DATA_DIR` 等环境变量，通过 JNI 启动 `node main.js`。
+- `NodeService`（Android 14+ `specialUse` 前台服务，大内存模式）把 assets 复制到 `filesDir/nodejs-project`，设置 `STUDY_DATA_DIR` 等环境变量，通过 JNI 启动 `node main.js`；记录 starting/exited/failed 状态，Activity 可发起 `ACTION_RETRY` 重试。
 - `MainActivity` 等待 `/api/health` 后，用全屏 WebView 打开 `http://127.0.0.1:8787/`。
 - 数据目录：`filesDir/node-data`（SQLite、vault.enc、密钥），应用升级保留。
 - 桌面端与 Android 端统一使用 `node:sqlite`，不再维护 Node 18 / `sql.js` 兼容层。

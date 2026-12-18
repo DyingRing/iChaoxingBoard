@@ -146,7 +146,7 @@ server API:
 - [x] Android APK 构建（Kotlin 编译通过；Release APK 37MB 构建成功，v2 签名）。
 - [x] 更新 `docs/CHAOXING_NOTES.md`、`docs/REFACTOR_PLAN.md`、`README.md`、`android/README.md`：描述 direct 模式、并发设置、安全 token、超时、回退。
 - [ ] 若真机可用：验证并发 1/2 个视频、后台、403 恢复；无真机则明确记录未验证。
-- [ ] `git diff --check`、提交到 `feat/android-background-video` 并推送 fork 分支（PR #2 会更新）。
+- [x] `git diff --check`、提交到 `feat/android-background-video` 并推送 fork 分支（PR #2 已更新，commit 3132a0f）。
 
 ## 5. 默认配置（草案）
 

@@ -55,7 +55,7 @@ export type QuestionType = 'single' | 'multiple' | 'judgement' | 'completion' | 
 /** 统一识别学习通各页面/题型标签，避免每个模块各自写一套同义词判断。 */
 export function classifyQuestionType(label: string, code?: string | number): QuestionType {
   const text = cleanText(label);
-  if (/多选|多项选择/.test(text)) return 'multiple';
+  if (/多选|多项选择|不定项选择/.test(text)) return 'multiple';
   if (/单选|单项选择/.test(text)) return 'single';
   if (/判断/.test(text)) return 'judgement';
   if (/填空|选词填空|完形填空/.test(text)) return 'completion';

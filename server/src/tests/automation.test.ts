@@ -189,6 +189,7 @@ test('统一题型分类：支持填空题、简答题、论述题、计算题�
   assert.equal(classifyQuestionType('【单选题】'), 'single');
   assert.equal(classifyQuestionType('单项选择题'), 'single');
   assert.equal(classifyQuestionType('多选题'), 'multiple');
+  assert.equal(classifyQuestionType('不定项选择题'), 'multiple');
   assert.equal(classifyQuestionType('判断题'), 'judgement');
   assert.equal(classifyQuestionType('选词填空'), 'completion');
   assert.equal(classifyQuestionType('完形填空'), 'completion');

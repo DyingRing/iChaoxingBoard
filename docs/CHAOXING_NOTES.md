@@ -118,3 +118,5 @@
   - `isRetryableMethod`：GET/HEAD 默认可重试，POST 默认一次，显式 `retry` 可覆盖。
 - `ChaoxingClient.request`：429/503 读取 `Retry-After`，限流时提高最小请求间隔，成功后逐步恢复；登录与扫码状态 POST 显式 `retry: true`，作业/考试提交等 POST 默认不自动重试。
 - 新增 `server/src/tests/retry.test.ts` 3 条测试；当前 31/31 通过。
+
+- 交叉核对 `chaoxing-question-exporter` 的题型识别说明：补记“具体题型优先于宽泛题型”，并将“不定项选择题”归入多选类，测试覆盖。

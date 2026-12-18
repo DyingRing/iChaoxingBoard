@@ -7,8 +7,12 @@
 | `HOST` | `127.0.0.1` | 监听地址；不要直接暴露到公网 |
 | `PORT` | `8787` | HTTP 端口 |
 | `STUDY_DATA_DIR` | `<项目>/data` | SQLite、凭据库、AI 图片与日志目录 |
+| `STUDY_WEB_DIST` | `<项目>/web/dist` | 前端构建产物目录（Android 壳指向 assets 复制目录） |
+| `DESKTOP_NOTIFY` | 未设置 | 置 `0` 关闭桌面 `notify-send`（Android 壳使用） |
 
-项目不会自动加载 `.env` 文件，请通过 shell、systemd 或容器环境变量注入。
+运行时要求：Node ≥ 22.16（`node:sqlite`）。Android 壳内嵌 Node 24.22.1 LTS，不需要外部 Node。
+
+项目不会自动加载 `.env`，请通过 shell、systemd 或容器环境变量注入。
 
 ## 本地运行
 
@@ -24,6 +28,26 @@ npm run check
 npm run build
 npm run start -w server
 ```
+
+开发模式：
+
+```bash
+npm run dev     # 后端 8787 + Vite 5173
+```
+
+## Android 数据目录
+
+Android 壳由 `NodeService` 注入：
+
+| 变量 | 值 |
+| --- | --- |
+| `STUDY_DATA_DIR` | `filesDir/node-data` |
+| `STUDY_WEB_DIST` | `filesDir/nodejs-project/web` |
+| `HOME` / `TMPDIR` | `filesDir/node-data` / `cacheDir` |
+| `HOST` / `PORT` | `127.0.0.1` / `8787` |
+| `DESKTOP_NOTIFY` | `0` |
+
+应用升级保留数据；系统“清除应用数据”会一并删除 `study.db`、`vault.enc` 与主密钥。
 
 ## systemd 示例
 
@@ -45,8 +69,12 @@ Restart=on-failure
 WantedBy=multi-user.target
 ```
 
-`/var/lib/study-dashboard` 需要只允许运行用户读写。远程访问应放在 HTTPS 反向代理和认证之后。
+`/var/lib/study-dashboard` 只允许运行用户读写。远程访问应放在 HTTPS 反向代理与认证之后。
 
 ## 备份
 
 至少备份 `study.db`（含 WAL 时一并备份）、`vault.enc` 与 `.master.key`。后两者分开存放，避免一份备份同时泄露密文和主密钥。
+
+## 端口与访问边界
+
+面板默认只监听 `127.0.0.1:8787`，没有内置对外用户体系。不要把 8787 直接暴露到公网：面板内含学习通任务、成绩与已配置的推送通道。

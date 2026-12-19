@@ -1,0 +1,55 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+process.env.STUDY_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'study-session-validation-'));
+
+const { ChaoxingClient } = await import('../chaoxing/client.ts');
+const { vault } = await import('../vault.ts');
+const { getChaoxingClient } = await import('../services/session.ts');
+
+function jsonResponse(body: string, status = 200) {
+  return new Response(body, { status, headers: { 'Content-Type': 'application/json' } });
+}
+
+test('会话校验：真实登录失效返回 false，网络错误向上抛出', async () => {
+  const client = new ChaoxingClient({ minIntervalMs: 0, cookies: { _uid: 'u' } });
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = (async () => jsonResponse('{"channelList":[]}')) as typeof fetch;
+    assert.equal(await client.validateSession(), true);
+
+    globalThis.fetch = (async () => jsonResponse('<html>请登录</html>')) as typeof fetch;
+    assert.equal(await client.validateSession(), false);
+
+    globalThis.fetch = (async () => new Response(null, {
+      status: 302, headers: { location: 'https://passport2.chaoxing.com/login' },
+    })) as typeof fetch;
+    assert.equal(await client.validateSession(), false);
+
+    globalThis.fetch = (async () => { throw new Error('network down'); }) as typeof fetch;
+    await assert.rejects(() => client.validateSession(), /请求学习通失败/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('扫码登录没有密码兜底时，瞬时网络错误不会把账号标记为失效', async () => {
+  vault.set('chaoxingCookies', { _uid: 'qr-uid', UID: 'qr-uid' });
+  vault.delete('chaoxingAccount');
+  vault.delete('chaoxingAuthExpired');
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = (async () => { throw new Error('network down'); }) as typeof fetch;
+    await assert.rejects(() => getChaoxingClient(), /请求学习通失败/);
+    assert.equal(Boolean(vault.get('chaoxingAuthExpired', false)), false);
+
+    globalThis.fetch = (async () => jsonResponse('<html>请登录</html>')) as typeof fetch;
+    await assert.rejects(() => getChaoxingClient(), /尚未绑定或 Cookie 已过期/);
+    assert.equal(Boolean(vault.get('chaoxingAuthExpired', false)), true);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

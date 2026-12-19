@@ -68,7 +68,16 @@ export function mergeAndroidWebViewCookies(cookieHeader: string): boolean {
 export async function getChaoxingClient(): Promise<ChaoxingClient> {
   const storedCookies = vault.get<Record<string, string>>('chaoxingCookies', {});
   const client = attachPersistence(new ChaoxingClient({ cookies: storedCookies }));
-  if (client.isCookiePresent() && await client.validateSession()) { clearAuthExpired(); return client; }
+  if (client.isCookiePresent()) {
+    let valid = false;
+    try {
+      valid = await client.validateSession();
+    } catch (error) {
+      // 瞬时网络/限流/服务异常不能当成 Cookie 失效，否则扫码登录会被误踢回登录页。
+      throw error;
+    }
+    if (valid) { clearAuthExpired(); return client; }
+  }
 
   const account = vault.get<StoredAccount | null>('chaoxingAccount', null);
   if (!account?.username || !account?.password) {

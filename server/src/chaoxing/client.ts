@@ -296,9 +296,19 @@ export class ChaoxingClient {
   async validateSession(): Promise<boolean> {
     try {
       const res = await this.request('https://mooc1-api.chaoxing.com/mycourse/backclazzdata?view=json&rss=1', { allowRedirect: false });
+      if (res.status === 401 || res.status === 403) return false;
       if (res.status >= 300) return false;
-      return res.text.includes('channelList') || res.text.includes('"course"');
-    } catch { return false; }
+      if (res.status !== 200) throw new ChaoxingError(`会话校验接口异常（HTTP ${res.status}）`, { status: res.status });
+      const text = String(res.text || '');
+      // 200 登录页或明确的未登录提示才是会话失效；不能仅因课程列表为空/结构变化就判定失效。
+      if (/passport2\.chaoxing\.com|请登录|登录超时|重新登录/.test(text)) return false;
+      if (text.includes('channelList') || text.includes('"course"')) return true;
+      return true;
+    } catch (error) {
+      if (error instanceof AuthError) return false;
+      // 网络超时、429、5xx 等瞬时错误向上抛出，交给调用方重试/提示，不能伪装成 Cookie 失效。
+      throw error;
+    }
   }
 
   async fetchCourses(): Promise<ParsedCourse[]> {

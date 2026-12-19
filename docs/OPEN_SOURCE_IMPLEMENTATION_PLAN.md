@@ -39,9 +39,9 @@
 - [x] 验证（63/63、Kotlin、Release APK v2 签名通过）
   - [x] `npm run check` 全通过（63/63）
   - [x] Kotlin 编译 + Release APK 构建 + v2 签名
-  - [ ] `git diff --check`，提交并推送 `origin/main`
+  - [x] `git diff --check`，提交并推送 `origin/main`（`7ae25a8`）
 
-> 当前状态：全部工程模块已实现并通过本地测试/构建；真机与真账号行为仍需手工验收（当前无 adb 设备/模拟器）。
+> 当前状态：全部工程模块已实现并推送 `origin/main`（commit `7ae25a8`）；63/63 测试、Kotlin/Android Release APK v2 签名通过。真机与真账号行为仍需手工验收（当前无 adb 设备/模拟器）。
 
 ## 验收口径
 

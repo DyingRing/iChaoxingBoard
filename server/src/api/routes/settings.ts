@@ -3,6 +3,7 @@ import { getSetting, setSetting } from '../../db.ts';
 import { getAccountStatus } from '../../services/session.ts';
 import { notificationChannels, getNotificationSettings, saveNotificationSettings } from '../../services/notifier.ts';
 import { vault } from '../../vault.ts';
+import { clampTemperature, resolveAiTimeoutMs } from '../../services/ai/defaults.ts';
 
 export const settingsRouter = Router();
 const router = settingsRouter;
@@ -11,7 +12,7 @@ router.get('/settings', (_req, res) => {
   const ai = vault.get<any>('ai', {});
   const ns = getNotificationSettings();
   res.json({
-    ai: { enabled: Boolean(ai.enabled), endpoint: ai.endpoint || '', model: ai.model || '', autoSubmit: Boolean(ai.autoSubmit), hasApiKey: Boolean(ai.apiKey) },
+    ai: publicAiConfig(ai),
     notifications: {
       desktop: ns.desktop, hasServerChanKey: Boolean(ns.serverChanKey), hasWecomWebhook: Boolean(ns.wecomWebhook),
       hasQmsgKey: Boolean(ns.qmsgKey), qmsgType: ns.qmsgType, hasWebhook: Boolean(ns.webhook),
@@ -30,6 +31,23 @@ router.get('/settings', (_req, res) => {
   });
 });
 
+/** 返回给前端的 AI 配置：不包含 API Key 明文，只暴露是否已配置。 */
+function publicAiConfig(ai: any) {
+  return {
+    enabled: Boolean(ai?.enabled),
+    endpoint: String(ai?.endpoint || ''),
+    model: String(ai?.model || ''),
+    autoSubmit: Boolean(ai?.autoSubmit),
+    hasApiKey: Boolean(ai?.apiKey),
+    thinking: ai?.thinking !== false,
+    temperature: clampTemperature(ai?.temperature),
+    requestTimeoutMs: resolveAiTimeoutMs(ai?.requestTimeoutMs),
+    reviewTranscribeModel: String(ai?.reviewTranscribeModel || ''),
+    reviewVerifyModel: String(ai?.reviewVerifyModel || ''),
+    reviewArbitrateModel: String(ai?.reviewArbitrateModel || ''),
+  };
+}
+
 router.patch('/settings/ai', (req, res) => {
   const current = vault.get<any>('ai', {});
   const body = req.body || {};
@@ -38,10 +56,16 @@ router.patch('/settings/ai', (req, res) => {
   if ('endpoint' in body) next.endpoint = String(body.endpoint || '').trim();
   if ('model' in body) next.model = String(body.model || '').trim();
   if ('autoSubmit' in body) next.autoSubmit = Boolean(body.autoSubmit);
+  if ('thinking' in body) next.thinking = Boolean(body.thinking);
+  if ('temperature' in body) next.temperature = clampTemperature(body.temperature, clampTemperature(current.temperature));
+  if ('requestTimeoutMs' in body) next.requestTimeoutMs = resolveAiTimeoutMs(body.requestTimeoutMs, resolveAiTimeoutMs(current.requestTimeoutMs));
+  for (const key of ['reviewTranscribeModel', 'reviewVerifyModel', 'reviewArbitrateModel'] as const) {
+    if (key in body) next[key] = String(body[key] || '').trim();
+  }
   if ('apiKey' in body && String(body.apiKey || '').trim()) next.apiKey = String(body.apiKey).trim();
   if (body.clearApiKey) delete next.apiKey;
   vault.set('ai', next);
-  res.json({ ok: true, ai: { enabled: Boolean(next.enabled), endpoint: next.endpoint || '', model: next.model || '', autoSubmit: Boolean(next.autoSubmit), hasApiKey: Boolean(next.apiKey) } });
+  res.json({ ok: true, ai: publicAiConfig(next) });
 });
 
 router.patch('/settings/notifications', (req, res) => {

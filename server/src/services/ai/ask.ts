@@ -6,6 +6,7 @@ import type { AiConfig, AiQuestion } from './types.ts';
 import { buildSystemPrompt, type AiPromptMode } from './prompts.ts';
 import { insertAiTrace, resolveAiTraceContext, saveAiTraceImage, type AiTraceContext } from './trace.ts';
 import { questionImageToDataUrl } from './images.ts';
+import { DEFAULT_AI_MODEL, clampTemperature, resolveAiTimeoutMs } from './defaults.ts';
 
 function messageText(data: any): string {
   const content = data?.choices?.[0]?.message?.content;
@@ -23,8 +24,10 @@ export async function askAi(
   const cfg = vault.get<AiConfig>('ai', {});
   if (!cfg.enabled || !cfg.apiKey || !cfg.endpoint) throw new ManualRequired('自动答题需要 AI，但尚未配置 AI 接口');
   const endpoint = cfg.endpoint.replace(/\/+$/, '');
-  const model = traceCtx?.modelOverride || cfg.model || 'deepseek-chat';
-  const useThinking = true; // 做题/转录/复查统一强制开启 DeepSeek 思考模式
+  const model = traceCtx?.modelOverride || String(cfg.model || '').trim() || DEFAULT_AI_MODEL;
+  const useThinking = cfg.thinking !== false; // 默认开启思考模式；可在 AI 设置中关闭以适配接口
+  const temperature = clampTemperature(cfg.temperature);
+  const timeoutMs = resolveAiTimeoutMs(cfg.requestTimeoutMs);
   const trace = resolveAiTraceContext(traceCtx);
   const traceTaskId = trace.taskId;
   const traceTaskTitle = trace.taskTitle;
@@ -82,7 +85,7 @@ export async function askAi(
       ? [{ type: 'text', text: userText }, ...imageDataUrls.map((url) => ({ type: 'image_url', image_url: { url, detail: 'high' } }))]
       : userText;
     const basePayload = {
-      model, temperature: 0.1,
+      model, temperature,
       ...(useThinking ? { thinking: { type: 'enabled' } } : {}),
       messages: [
         { role: 'system', content: buildSystemPrompt(mode) },
@@ -92,7 +95,7 @@ export async function askAi(
     const callApi = (withJsonFormat: boolean) => fetch(`${endpoint}/chat/completions`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.apiKey}` },
       body: JSON.stringify({ ...basePayload, ...(withJsonFormat ? { response_format: { type: 'json_object' } } : {}) }),
-      signal: AbortSignal.timeout(120_000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     // DeepSeek/OpenAI 兼容接口的强制 JSON 模式；不支持的第三方接口回退到普通 JSON 提示。
     let usedJsonFormat = true;
@@ -114,7 +117,7 @@ export async function askAi(
       }
     }
     if (!res.ok) {
-      if (imageDataUrls.length) throw new ManualRequired(`图片题需要多模态 AI 模型，当前接口返回 HTTP ${res.status}${errorDetail ? `：${errorDetail}` : ''}。请把 AI 模型换成支持图片输入的版本（如 deepseek-flash、gpt-4o、qwen-vl 等）`);
+      if (imageDataUrls.length) throw new ManualRequired(`图片题需要多模态 AI 模型，当前接口返回 HTTP ${res.status}${errorDetail ? `：${errorDetail}` : ''}。请把主模型或草稿转写模型换成支持图片输入的版本（由服务商提供的视觉模型）`);
       throw new ManualRequired(`AI 答题接口返回 HTTP ${res.status}${errorDetail ? `：${errorDetail}` : ''}`);
     }
     const data: any = await res.json();
@@ -151,7 +154,7 @@ export async function askAi(
       };
     });
     const traceRequest = {
-      model, temperature: 0.1, ...(useThinking ? { thinking: { type: 'enabled' } } : {}),
+      model, temperature, ...(useThinking ? { thinking: { type: 'enabled' } } : {}),
       ...(usedJsonFormat ? { response_format: { type: 'json_object' } } : {}), messages: traceMessages,
     };
     const traceResponse = {

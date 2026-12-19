@@ -150,7 +150,11 @@ export interface PlannerSettings {
 }
 
 export interface SettingsData {
-  ai: { enabled: boolean; endpoint: string; model: string; autoSubmit: boolean; hasApiKey: boolean };
+  ai: {
+    enabled: boolean; endpoint: string; model: string; autoSubmit: boolean; hasApiKey: boolean;
+    thinking: boolean; temperature: number; requestTimeoutMs: number;
+    reviewTranscribeModel: string; reviewVerifyModel: string; reviewArbitrateModel: string;
+  };
   notifications: {
     desktop: boolean; hasServerChanKey: boolean; hasWecomWebhook: boolean; hasQmsgKey: boolean;
     qmsgType: string; hasWebhook: boolean;

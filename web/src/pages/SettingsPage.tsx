@@ -38,7 +38,11 @@ export default function SettingsPage() {
   // general form
   const [general, setGeneral] = useState({ autoSyncEnabled: true, autoPlanEnabled: true, syncNotices: true, syncIntervalMinutes: 30, reminderOffsets: [4320, 1440, 180, 60] as number[] });
   // ai form
-  const [ai, setAi] = useState({ enabled: false, endpoint: '', model: '', apiKey: '', autoSubmit: false });
+  const [ai, setAi] = useState({
+    enabled: false, endpoint: '', model: '', apiKey: '', autoSubmit: false,
+    thinking: true, temperature: 0.1, requestTimeoutMs: 120000,
+    reviewTranscribeModel: '', reviewVerifyModel: '', reviewArbitrateModel: '',
+  });
   // notify form
   const [notify, setNotify] = useState<any>({
     desktop: true, quietStart: '', quietEnd: '', wecomWebhook: '', serverChanKey: '', qmsgKey: '', qmsgType: 'send', webhook: '',
@@ -52,7 +56,16 @@ export default function SettingsPage() {
       const [s, p] = await Promise.all([get<SettingsData>('/settings'), get<PlannerResponse>('/planner')]);
       setSettings(s); setPlanner(p.settings);
       setGeneral(s.general);
-      setAi({ enabled: s.ai.enabled, endpoint: s.ai.endpoint, model: s.ai.model, apiKey: '', autoSubmit: Boolean(s.ai.autoSubmit) });
+      setAi({
+        enabled: s.ai.enabled, endpoint: s.ai.endpoint, model: s.ai.model, apiKey: '',
+        autoSubmit: Boolean(s.ai.autoSubmit),
+        thinking: s.ai.thinking !== false,
+        temperature: typeof s.ai.temperature === 'number' ? s.ai.temperature : 0.1,
+        requestTimeoutMs: typeof s.ai.requestTimeoutMs === 'number' ? s.ai.requestTimeoutMs : 120000,
+        reviewTranscribeModel: s.ai.reviewTranscribeModel || '',
+        reviewVerifyModel: s.ai.reviewVerifyModel || '',
+        reviewArbitrateModel: s.ai.reviewArbitrateModel || '',
+      });
       setNotify((prev: any) => ({
         ...prev, desktop: s.notifications.desktop, quietStart: s.notifications.quietStart, quietEnd: s.notifications.quietEnd,
         qmsgType: s.notifications.qmsgType, hasWecomWebhook: s.notifications.hasWecomWebhook,
@@ -88,7 +101,14 @@ export default function SettingsPage() {
   const saveAi = async () => {
     setSaving('ai');
     try {
-      await patch('/settings/ai', { enabled: ai.enabled, endpoint: ai.endpoint, model: ai.model, autoSubmit: ai.autoSubmit, ...(ai.apiKey ? { apiKey: ai.apiKey } : {}) });
+      await patch('/settings/ai', {
+        enabled: ai.enabled, endpoint: ai.endpoint, model: ai.model, autoSubmit: ai.autoSubmit,
+        thinking: ai.thinking, temperature: ai.temperature, requestTimeoutMs: ai.requestTimeoutMs,
+        reviewTranscribeModel: ai.reviewTranscribeModel,
+        reviewVerifyModel: ai.reviewVerifyModel,
+        reviewArbitrateModel: ai.reviewArbitrateModel,
+        ...(ai.apiKey ? { apiKey: ai.apiKey } : {}),
+      });
       setAi((v) => ({ ...v, apiKey: '' }));
       toast('AI 答题设置已保存', 'success'); bump(); await load();
     } catch (e) { toast((e as Error).message, 'error'); } finally { setSaving(''); }
@@ -244,14 +264,28 @@ export default function SettingsPage() {
           {tab === 'ai' && (
             <div className="settings-panel">
               <h2>AI 答题</h2>
-              <p>章节测验和独立逐题作业正常作答使用当前模型（deepseek-flash，强制思考并记录 reasoning_content）；手动点击“检查答案”时，图片题先由 flash 转写为 LaTeX 文本并缓存，再由 deepseek-v4-pro 独立盲答，只有与当前草稿不一致的题才第二次交给 Pro 裁决。缓存仅用于图片转题目文字，不复用任何历史答案；每次检查都会重新让 Pro 作答。默认只保存答案草稿，不替你正式提交。</p>
+              <p>章节测验、独立逐题作业、考试和视频弹题使用“主模型”。点击“检查答案/检查草稿”时，图片题先由“草稿转写模型”转写为文本并缓存，再由“草稿复核模型”独立盲答；只有与当前草稿不一致的题，才交给“草稿裁决模型”复核。草稿检查模型留空时回退到主模型，裁决模型留空时回退到复核模型。默认只保存答案草稿，不替你正式提交。</p>
               <div className="settings-section">
+                <h3>基础配置</h3>
                 <label className="check-line"><input type="checkbox" checked={ai.enabled} onChange={(e) => setAi({ ...ai, enabled: e.target.checked })} /> 启用 AI 自动答题</label>
                 <label className="check-line"><input type="checkbox" checked={ai.autoSubmit} onChange={(e) => setAi({ ...ai, autoSubmit: e.target.checked })} /> 允许 AI 自动提交（默认关闭）</label>
                 <div className="hint" style={{ marginTop: -6, marginBottom: 4 }}>关闭时：章节测验与独立作业只保存草稿，最后一步留给你在学习通核对并手动提交。开启后才会自动提交试卷/作业。</div>
                 <div className="field"><label htmlFor="ai-endpoint">接口地址</label><input id="ai-endpoint" className="input" value={ai.endpoint} onChange={(e) => setAi({ ...ai, endpoint: e.target.value })} placeholder="https://api.deepseek.com/v1" /><span className="hint">填到 /v1 为止，后端会自动拼接 /chat/completions。也可以使用任何兼容 OpenAI 的本地模型。</span></div>
-                <div className="field"><label htmlFor="ai-model">模型名称</label><input id="ai-model" className="input" value={ai.model} onChange={(e) => setAi({ ...ai, model: e.target.value })} placeholder="deepseek-flash" /><span className="hint">图片题需要使用支持视觉的模型，如 deepseek-flash、gpt-4o、qwen-vl 等；若模型只支持文本，图片题会停在“需要人工”。</span></div>
+                <div className="field"><label htmlFor="ai-model">主模型</label><input id="ai-model" className="input" value={ai.model} onChange={(e) => setAi({ ...ai, model: e.target.value })} placeholder="deepseek-chat" /><span className="hint">章节测验、作业、考试、视频弹题使用；留空时后端默认 deepseek-chat。图片题需要支持视觉的模型；请填写服务商实际提供的视觉模型名，否则会停在“需要人工”。</span></div>
                 <div className="field"><label htmlFor="ai-key">API Key</label><input id="ai-key" className="input" type="password" value={ai.apiKey} onChange={(e) => setAi({ ...ai, apiKey: e.target.value })} placeholder={settings.ai.hasApiKey ? '已保存，留空保持不变' : 'sk-...'} autoComplete="off" /><span className="hint">Key 与账号凭据一起放在本机 AES-256-GCM 加密保险库中，不会返回到前端。</span></div>
+              </div>
+              <div className="settings-section">
+                <h3>草稿检查模型（可选）</h3>
+                <div className="field"><label htmlFor="ai-review-transcribe">图片转写模型</label><input id="ai-review-transcribe" className="input" value={ai.reviewTranscribeModel} onChange={(e) => setAi({ ...ai, reviewTranscribeModel: e.target.value })} placeholder="留空使用主模型" /><span className="hint">把题目图片转写为 LaTeX/文本；需要支持图片输入。留空时使用主模型。</span></div>
+                <div className="field"><label htmlFor="ai-review-verify">独立复核模型</label><input id="ai-review-verify" className="input" value={ai.reviewVerifyModel} onChange={(e) => setAi({ ...ai, reviewVerifyModel: e.target.value })} placeholder="留空使用主模型" /><span className="hint">不看草稿，独立重新作答并与草稿比较。留空时使用主模型。</span></div>
+                <div className="field"><label htmlFor="ai-review-arbitrate">答案裁决模型</label><input id="ai-review-arbitrate" className="input" value={ai.reviewArbitrateModel} onChange={(e) => setAi({ ...ai, reviewArbitrateModel: e.target.value })} placeholder="留空使用复核模型" /><span className="hint">仅当独立复核与草稿不一致时使用；留空时使用独立复核模型。</span></div>
+              </div>
+              <div className="settings-section">
+                <h3>请求参数</h3>
+                <label className="check-line"><input type="checkbox" checked={ai.thinking} onChange={(e) => setAi({ ...ai, thinking: e.target.checked })} /> 启用思考模式（thinking）</label>
+                <div className="hint" style={{ marginTop: -6, marginBottom: 4 }}>默认开启。接口不支持 thinking 参数时关闭，避免请求被拒绝。</div>
+                <div className="field"><label htmlFor="ai-temperature">温度（temperature）</label><input id="ai-temperature" className="input" type="number" min={0} max={2} step={0.1} value={ai.temperature} onChange={(e) => setAi({ ...ai, temperature: e.target.value === '' ? 0 : Number(e.target.value) })} /><span className="hint">范围 0–2，默认 0.1；越低输出越稳定，越高越发散。</span></div>
+                <div className="field"><label htmlFor="ai-timeout">单次请求超时（毫秒）</label><input id="ai-timeout" className="input" type="number" min={5000} max={600000} step={1000} value={ai.requestTimeoutMs} onChange={(e) => setAi({ ...ai, requestTimeoutMs: e.target.value === '' ? 0 : Number(e.target.value) })} /><span className="hint">范围 5000–600000，默认 120000；只影响单次 AI HTTP 请求，不是整个自动化任务超时。</span></div>
                 <div><button className="btn btn-primary btn-sm" onClick={() => void saveAi()} disabled={saving === 'ai'}><Save size={14} /> {saving === 'ai' ? '保存中…' : '保存 AI 设置'}</button></div>
               </div>
               <div className="info-banner" style={{ marginBottom: 0 }}><span>未配置 AI 时，阅读、文档、视频仍可自动处理；章节测验与独立逐题作业会标记为“需要人工”。图片题最多收集题干/选项中的 8 张图片，单张超过 4MB 或下载失败会停止并交由人工查看。默认保存草稿后队列状态为“待手动提交”，不会标记任务完成。</span></div>

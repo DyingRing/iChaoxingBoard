@@ -59,6 +59,42 @@ test('API 契约：健康检查、任务创建/更新、校验错误与设置读
     assert.equal(settings.status, 200);
     const settingsJson = await settings.json() as any;
     assert.equal(settingsJson.ai.hasApiKey, false);
+    assert.equal(settingsJson.ai.thinking, true);
+    assert.equal(settingsJson.ai.temperature, 0.1);
+    assert.equal(settingsJson.ai.requestTimeoutMs, 120000);
+    assert.equal(settingsJson.ai.reviewTranscribeModel, '');
+
+    const aiPatch = await fetch(`${base}/settings/ai`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        enabled: true,
+        endpoint: 'https://example.test/v1',
+        model: 'main-model',
+        apiKey: 'sk-test',
+        autoSubmit: false,
+        thinking: false,
+        temperature: 0.7,
+        requestTimeoutMs: 45000,
+        reviewTranscribeModel: 'vision-model',
+        reviewVerifyModel: 'verify-model',
+        reviewArbitrateModel: 'arbitrate-model',
+      }),
+    });
+    assert.equal(aiPatch.status, 200);
+    const aiPatchJson = await aiPatch.json() as any;
+    assert.equal(aiPatchJson.ai.model, 'main-model');
+    assert.equal(aiPatchJson.ai.thinking, false);
+    assert.equal(aiPatchJson.ai.temperature, 0.7);
+    assert.equal(aiPatchJson.ai.requestTimeoutMs, 45000);
+    assert.equal(aiPatchJson.ai.reviewTranscribeModel, 'vision-model');
+    assert.equal(aiPatchJson.ai.reviewVerifyModel, 'verify-model');
+    assert.equal(aiPatchJson.ai.reviewArbitrateModel, 'arbitrate-model');
+    assert.equal(aiPatchJson.ai.hasApiKey, true);
+    assert.equal('apiKey' in aiPatchJson.ai, false);
+    const settingsAfter = await (await fetch(`${base}/settings`)).json() as any;
+    assert.equal(settingsAfter.ai.model, 'main-model');
+    assert.equal(settingsAfter.ai.temperature, 0.7);
+    assert.equal(settingsAfter.ai.reviewVerifyModel, 'verify-model');
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }

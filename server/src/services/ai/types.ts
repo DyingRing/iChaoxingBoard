@@ -35,7 +35,19 @@ export interface AiConfig {
   enabled?: boolean;
   endpoint?: string;
   apiKey?: string;
+  /** 普通作答（章节测验/作业/考试/视频弹题）使用的主模型。 */
   model?: string;
   autoSubmit?: boolean;
+  /** 是否向接口发送 thinking 参数；默认开启，可关闭以适配不支持思考模式的接口。 */
   thinking?: boolean;
+  /** 采样温度，范围 0–2，默认 0.1。 */
+  temperature?: number;
+  /** 单次 AI 请求超时（毫秒），范围 5000–600000，默认 120000。 */
+  requestTimeoutMs?: number;
+  /** 草稿检查：图片题转写模型；留空使用主模型。 */
+  reviewTranscribeModel?: string;
+  /** 草稿检查：独立复核模型；留空使用主模型。 */
+  reviewVerifyModel?: string;
+  /** 草稿检查：冲突裁决模型；留空使用复核模型。 */
+  reviewArbitrateModel?: string;
 }

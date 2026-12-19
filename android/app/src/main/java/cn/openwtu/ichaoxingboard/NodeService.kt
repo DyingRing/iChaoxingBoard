@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.BatteryManager
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -147,10 +148,21 @@ class NodeService : Service() {
     }
 
     /** 在后台轮询线程中调用：发现挂课请求后交给主线程用隐藏 WebView 在后台播放。 */
+    private fun effectiveMaxConcurrentVideos(): Int {
+        return try {
+            val manager = getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+            val level = manager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+            val charging = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) manager.isCharging else true
+            if (!charging && level in 0..15) 1 else MAX_CONCURRENT_VIDEOS
+        } catch (_: Throwable) {
+            MAX_CONCURRENT_VIDEOS
+        }
+    }
+
     private fun pollVideoPending() {
         pollTicks++
         if (pollTicks % 5 == 1) pollAccountState()
-        if (activeVideoIds.size >= MAX_CONCURRENT_VIDEOS) return
+        if (activeVideoIds.size >= effectiveMaxConcurrentVideos()) return
         val body = LocalApi.get("/api/android/video/pending", 1200) ?: return
         val requestId: String
         var title = ""

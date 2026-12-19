@@ -201,6 +201,45 @@ export function initializeDatabase(db: any): void {
     CREATE INDEX IF NOT EXISTS idx_ai_traces_task ON ai_traces(task_id, id);
     CREATE INDEX IF NOT EXISTS idx_ai_traces_job ON ai_traces(job_id, id);
 
+    CREATE TABLE IF NOT EXISTS question_bank (
+      question_key TEXT PRIMARY KEY,
+      qtype TEXT NOT NULL DEFAULT '',
+      stem TEXT NOT NULL,
+      options_json TEXT NOT NULL DEFAULT '[]',
+      answer TEXT NOT NULL,
+      explanation TEXT NOT NULL DEFAULT '',
+      source TEXT NOT NULL DEFAULT 'import',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS account_leases (
+      account_key TEXT PRIMARY KEY,
+      owner_id TEXT NOT NULL,
+      expires_at INTEGER NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS video_checkpoints (
+      task_id TEXT NOT NULL,
+      object_id TEXT NOT NULL,
+      played_ms INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (task_id, object_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS answer_memory (
+      question_key TEXT PRIMARY KEY,
+      stem TEXT NOT NULL,
+      qtype TEXT NOT NULL DEFAULT '',
+      answer TEXT NOT NULL,
+      source TEXT NOT NULL DEFAULT 'verified',
+      hit_count INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_answer_memory_qtype ON answer_memory(qtype);
+
     CREATE TABLE IF NOT EXISTS ai_transcriptions (
       task_id TEXT NOT NULL,
       question_id TEXT NOT NULL,

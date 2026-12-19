@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import type { VideoQuiz } from './videoPageRuntime.ts';
 
 /**
  * Android 端视频真实播放桥。
@@ -24,6 +25,8 @@ export interface AndroidVideoOptions {
   /** 可选超时毫秒数；默认取 STUDY_VIDEO_MAX_WAIT_MS 或 2 小时。 */
   timeoutMs?: number;
   signal?: AbortSignal;
+  /** 页面出现视频弹题时回调；null 表示转人工，不盲选。 */
+  onVideoQuiz?: (quiz: VideoQuiz) => Promise<string | null>;
 }
 
 export interface AndroidVideoResult {
@@ -32,6 +35,7 @@ export interface AndroidVideoResult {
   playedTo: number;
   message: string;
   cancelled?: boolean;
+  manual?: boolean;
 }
 
 export interface AndroidVideoConfig {
@@ -51,6 +55,7 @@ interface RequestState extends AndroidVideoConfig {
   jobId?: number;
   onProgress?: AndroidVideoOptions['onProgress'];
   onLog?: AndroidVideoOptions['onLog'];
+  onVideoQuiz?: AndroidVideoOptions['onVideoQuiz'];
   resolve: (result: AndroidVideoResult) => void;
   nudge: NodeJS.Timeout | null;
   timeout: NodeJS.Timeout | null;
@@ -85,6 +90,7 @@ export function playVideoOnAndroid(opts: AndroidVideoOptions): Promise<AndroidVi
       jobId: opts.jobId,
       onProgress: opts.onProgress,
       onLog: opts.onLog,
+      onVideoQuiz: opts.onVideoQuiz,
       resolve,
       nudge: null,
       timeout: null,
@@ -178,7 +184,19 @@ export function updateAndroidVideoProgress(id: string, body: { percent?: number;
   return true;
 }
 
-function settleAndroidVideo(id: string, body: { passed?: boolean; message?: string; playedTo?: number; duration?: number; cancelled?: boolean }): boolean {
+/** Android 端页面弹题：交给 Node 的 AI 回调；异常或无答案返回 null，由原生侧转人工。 */
+export async function resolveAndroidVideoQuiz(id: string, quiz: VideoQuiz): Promise<string | null> {
+  const state = requests.get(id);
+  if (!state) return null;
+  state.lastSeenAt = Date.now();
+  try {
+    return state.onVideoQuiz ? await state.onVideoQuiz(quiz) : null;
+  } catch {
+    return null;
+  }
+}
+
+function settleAndroidVideo(id: string, body: { passed?: boolean; message?: string; playedTo?: number; duration?: number; cancelled?: boolean; manual?: boolean }): boolean {
   const state = requests.get(id);
   if (!state) return false;
   requests.delete(id);
@@ -191,13 +209,14 @@ function settleAndroidVideo(id: string, body: { passed?: boolean; message?: stri
     playedTo: Math.max(0, Number(body.playedTo) || 0),
     message: String(body.message || (body.passed ? '应用内浏览器真实播放已通过' : '应用内浏览器播放未通过')).slice(0, 300),
     cancelled: Boolean(body.cancelled),
+    manual: Boolean(body.manual),
   };
   state.resolve(result);
   return true;
 }
 
 /** 安卓端回报最终结果，解除 processVideo 的等待。 */
-export function finishAndroidVideo(id: string, body: { passed?: boolean; message?: string; playedTo?: number; duration?: number; cancelled?: boolean }): boolean {
+export function finishAndroidVideo(id: string, body: { passed?: boolean; message?: string; playedTo?: number; duration?: number; cancelled?: boolean; manual?: boolean }): boolean {
   return settleAndroidVideo(id, body);
 }
 

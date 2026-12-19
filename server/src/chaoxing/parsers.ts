@@ -50,7 +50,7 @@ export function parseDeadline(text: string, now = new Date()): string | null {
 }
 
 
-export type QuestionType = 'single' | 'multiple' | 'judgement' | 'completion' | 'shortanswer' | 'unknown';
+export type QuestionType = 'single' | 'multiple' | 'judgement' | 'completion' | 'shortanswer' | 'matching' | 'ordering' | 'reading' | 'cloze' | 'unknown';
 
 /** 统一识别学习通各页面/题型标签，避免每个模块各自写一套同义词判断。 */
 export function classifyQuestionType(label: string, code?: string | number): QuestionType {
@@ -58,6 +58,10 @@ export function classifyQuestionType(label: string, code?: string | number): Que
   if (/多选|多项选择|不定项选择/.test(text)) return 'multiple';
   if (/单选|单项选择/.test(text)) return 'single';
   if (/判断/.test(text)) return 'judgement';
+  if (/cloze/i.test(text)) return 'cloze';
+  if (/排序|ordering/i.test(text)) return 'ordering';
+  if (/匹配|连线|配伍|配比选择|matching/i.test(text)) return 'matching';
+  if (/阅读理解|reading\s*comprehension/i.test(text)) return 'reading';
   if (/填空|选词填空|完形填空/.test(text)) return 'completion';
   if (/简答|问答|论述|名词解释|计算题|计算分析|编程题|程序题|材料分析|案例分析|主观/.test(text)) return 'shortanswer';
   const value = String(code ?? '').trim().toLowerCase();
@@ -141,12 +145,16 @@ export interface ChapterJob {
   jobid: string;
   name: string;
   passed: boolean;
+  /** false 表示附件不是必做任务点（学习通新版 attachments[].job=false）。 */
+  job?: boolean;
   objectid?: string;
   otherinfo?: string;
   jtoken?: string;
   aid?: string;
   mid?: string;
   enc?: string;
+  resourceType?: string;
+  property?: Record<string, unknown>;
   raw: any;
 }
 
@@ -206,31 +214,39 @@ export function parseChapterCards(html: string): ChapterCardsResult {
   const defaults = mArg.defaults || {};
   const jobs: ChapterJob[] = [];
   for (const card of mArg.attachments || []) {
-    if (isTruthy(card.isPassed)) continue;
+    if (isTruthy(card.isPassed) || isTruthy(card.property?.isPassed)) continue;
     const prop = card.property || {};
-    let type = String(card.type || prop.type || '').toLowerCase();
+    const resourceType = String(card.resourceType || prop.resourceType || '').toLowerCase();
+    const cardType = String(card.type || prop.type || '').toLowerCase();
+    let type = cardType || resourceType;
     const isLive = type.includes('live') || prop.liveId != null || prop.streamName != null ||
       String(prop.type || '').toLowerCase().includes('live') || String(prop.resourceType || '').toLowerCase().includes('live');
     if (isLive) type = 'live';
-    else if (type === 'video') type = 'video';
-    else if (type === 'audio') type = 'audio';
-    else if (type === 'document') type = 'document';
-    else if (type === 'workid') type = 'work';
-    else if (type === 'read') type = 'read';
+    else if (type === 'video' || type === 'insertvideo') type = 'video';
+    else if (type === 'audio' || type === 'insertaudio') type = 'audio';
+    else if (type === 'document' || type === 'insertdoc' || type === 'insertppt' || type === 'documentid') type = 'document';
+    else if (type === 'workid' || type === 'work') type = 'work';
+    else if (type === 'read' || type === 'readv2') type = 'read';
+    else if (type === 'book' || type === 'insertbook' || type === 'insertbookid' || resourceType.includes('book')) type = 'book';
+    else if (type === 'bbs' || type === 'topic' || type === 'discuss' || type === 'discussion' || resourceType.includes('bbs') || resourceType.includes('topic')) type = 'discussion';
     else if (card.job == null) type = 'read';
     const name = String(prop.name || prop.title || (type === 'live' ? '直播任务' : type === 'read' ? '阅读任务' : type === 'work' ? '章节测验' : '章节任务'));
     if (!card.jobid && !card.job && !card.id && type !== 'read') continue;
+    const required = card.job !== false && prop.job !== false;
     jobs.push({
       type,
       jobid: String(card.jobid || card.job?.jobid || card.id || ''),
       name,
       passed: false,
+      job: required,
       objectid: String(card.objectId || prop.objectid || ''),
       otherinfo: String(card.otherInfo || card.otherinfo || ''),
       jtoken: String(card.jtoken || ''),
       aid: String(card.aid || ''),
       mid: String(card.mid || ''),
       enc: String(card.enc || ''),
+      ...(resourceType ? { resourceType } : {}),
+      ...(prop && Object.keys(prop).length ? { property: prop } : {}),
       raw: card,
     });
   }

@@ -14,13 +14,15 @@ import type { AiTraceContext } from './ai/trace.ts';
 import type { AiConfig, AiQuestion as ParsedQuestion } from './ai/types.ts';
 import { askAi } from './ai/ask.ts';
 import { reviewDraftWithPro } from './ai/review.ts';
-import { answerQuestion, normalizeAnswer } from './ai/answer.ts';
+import { answerQuestion, answerQuestionDetailed, normalizeAnswer } from './ai/answer.ts';
 import { extractImageUrls } from '../chaoxing/images.ts';
 import { ManualRequired, AwaitingSubmit } from './errors.ts';
 import { chapterOutcome, describeChapterSummary, planChapterPoints, summarizeChapterPoints, type ChapterPointResult } from './chapterProgress.ts';
 import { clearPointStates, loadPointStates, savePointState } from './chapterResume.ts';
 import { playVideoInBrowser } from './browserVideo.ts';
 import { playVideoDirect } from './directVideo.ts';
+import { answerVideoQuiz } from './videoQuiz.ts';
+import { hasInteractiveVideoMetadata } from './videoPageRuntime.ts';
 import { getAutomationConcurrency, getVideoConcurrency, mapVideoLimit } from './videoScheduler.ts';
 import { cancelAndroidVideosForJob, isAndroidShell, playVideoOnAndroid, type AndroidVideoResult } from './androidVideo.ts';
 import { processExam } from './exam.ts';
@@ -86,7 +88,7 @@ function courseToParsed(course: CourseRow): ParsedCourse {
   return { courseId: course.source_id, classId: course.class_id, name: course.name, teacher: course.teacher, cpi: course.cpi, enc: course.enc, coverUrl: course.cover_url };
 }
 
-async function processVideo(client: ChaoxingClient, course: CourseRow, job: ChapterJob, jobId: number, signal?: AbortSignal): Promise<void> {
+async function processVideo(client: ChaoxingClient, course: CourseRow, job: ChapterJob, jobId: number, signal?: AbortSignal, taskId?: string): Promise<void> {
   if (signal?.aborted) throw new Error('视频任务已取消');
   if (!job.objectid) throw new ManualRequired('视频任务缺少 objectid');
   const otherInfo = job.otherinfo || String((job.raw as any)?.otherInfo || (job.raw as any)?.otherinfo || '');
@@ -95,14 +97,21 @@ async function processVideo(client: ChaoxingClient, course: CourseRow, job: Chap
   if (!pointId) throw new ManualRequired('视频任务缺少章节知识点 ID');
   const speed = Number(process.env.STUDY_VIDEO_SPEED || 1) || 1;
   const mode = String(process.env.STUDY_VIDEO_MODE || 'auto').toLowerCase();
+  const interactive = hasInteractiveVideoMetadata(job.raw) || hasInteractiveVideoMetadata(job.otherinfo);
+  const forceDirect = process.env.STUDY_VIDEO_FORCE_DIRECT === '1';
+  const canDirect = !interactive || forceDirect;
+  if (interactive && !forceDirect) {
+    appendLog(jobId, '检测到视频互动题/时间轴元数据，跳过 direct 快路径，使用页面真实播放');
+  }
+  const onVideoQuiz = (quiz: Parameters<typeof answerVideoQuiz>[0]) => answerVideoQuiz(quiz, client, { jobId });
   let directError = '';
   let result: AndroidVideoResult & { duration: number; playedTo: number };
 
-  if (mode !== 'browser' && mode !== 'android-webview') {
+  if (canDirect && mode !== 'browser' && mode !== 'android-webview') {
     appendLog(jobId, `直接协议上报视频进度（${mode === 'direct' ? '仅 direct' : 'direct 优先'}）`);
     try {
       const direct = await playVideoDirect({
-        client, course, job, speed, signal,
+        client, course, job, speed, signal, ...(taskId ? { taskId } : {}),
         onProgress: (percent) => jobProgress(jobId, 20 + Math.round(percent * 0.75)),
         onLog: (line) => appendLog(jobId, line),
       });
@@ -132,6 +141,7 @@ async function processVideo(client: ChaoxingClient, course: CourseRow, job: Chap
       speed,
       jobId,
       signal,
+      onVideoQuiz,
       onProgress: (percent) => jobProgress(jobId, 20 + Math.round(percent * 0.75)),
       onLog: (line) => appendLog(jobId, line),
     });
@@ -144,10 +154,12 @@ async function processVideo(client: ChaoxingClient, course: CourseRow, job: Chap
       objectId: String(job.objectid),
       speed,
       signal,
+      onVideoQuiz,
       onProgress: (percent) => jobProgress(jobId, 20 + Math.round(percent * 0.75)),
       onLog: (line) => appendLog(jobId, line),
     });
   }
+  if (!result.passed && result.manual) throw new ManualRequired(result.message);
   if (!result.passed) throw new Error(directError ? `${directError}；兜底失败：${result.message}` : result.message);
   appendLog(jobId, `视频真实播放已通过（观看至 ${Math.round(result.playedTo)}/${Math.round(result.duration)} 秒）`);
 }
@@ -161,6 +173,36 @@ async function processDocument(client: ChaoxingClient, course: CourseRow, job: C
   });
   const res = await client.request(`https://mooc1.chaoxing.com/ananas/job/document?${params.toString()}`);
   if (res.status >= 400) throw new ManualRequired(`文档任务提交失败（HTTP ${res.status}）`);
+}
+
+/** 电子书/教材类任务点：走学习通 job/book 接口，不拿 multimedia/log 或 HTTP 200 当完成。 */
+export function buildBookJobUrl(course: CourseRow, job: ChapterJob, now = Date.now()): string {
+  const otherInfo = job.otherinfo || String((job.raw as any)?.otherInfo || '');
+  const knowledgeId = String((job.raw as any)?.knowledgeId || (job.raw as any)?.knowledgeid || '').trim()
+    || otherInfo.match(/nodeId_(.*?)-/)?.[1] || String((job.raw as any)?.property?.knowledgeId || '');
+  if (!knowledgeId) throw new ManualRequired('电子书任务缺少知识点 ID');
+  const params = new URLSearchParams({
+    jobid: job.jobid,
+    knowledgeid: knowledgeId,
+    courseid: String(course.source_id),
+    clazzid: String(course.class_id),
+    jtoken: job.jtoken || '',
+    _dc: String(now),
+  });
+  return `https://mooc1.chaoxing.com/mooc-ans/job/book?${params.toString()}`;
+}
+
+async function processBook(client: ChaoxingClient, course: CourseRow, job: ChapterJob): Promise<void> {
+  const res = await client.request(buildBookJobUrl(course, job), {
+    headers: { Referer: 'https://mooc1.chaoxing.com/ananas/modules/book/index.html' },
+  });
+  const text = cleanText(res.text || '');
+  if (res.status >= 400) throw new ManualRequired(`电子书任务提交失败（HTTP ${res.status}）：${text.slice(0, 120)}`);
+}
+
+/** 讨论/BBS 任务默认不自动发帖，避免错过教师确认或重复提交。 */
+async function processDiscussion(client: ChaoxingClient, course: CourseRow, job: ChapterJob): Promise<void> {
+  throw new ManualRequired(`讨论/BBS 任务需要人工处理（${job.name || '讨论'}），默认不自动发帖或回复`);
 }
 
 async function processRead(client: ChaoxingClient, course: CourseRow, job: ChapterJob, defaults: Record<string, any>): Promise<void> {
@@ -256,7 +298,7 @@ export function parseQuizQuestions(html: string): { form: Record<string, string>
         const type = detectType(subLabel || title, String(subNode.attr('class') || ''), '');
         const typeCode = typeToCode[type] || '';
         const images = [...new Set(sharedImages)];
-        questions.push({ id, type, title, options, ...(images.length ? { images: images.slice(0, 8) } : {}) });
+        questions.push({ id, type, title, options, ...(images.length ? { images: images.slice(0, 8) } : {}), parentId: String(node.attr('data') || node.find('input[name*="answer"]').first().attr('name') || 'reading'), subQuestionIndex: subIndex, sharedStem });
         if (typeCode) answers[`answertype${id}`] = typeCode;
         if (!(`answer${id}` in answers)) answers[`answer${id}`] = '';
       });
@@ -309,7 +351,13 @@ async function processQuiz(client: ChaoxingClient, course: CourseRow, job: Chapt
     const parsed = parseQuizQuestions(pageRes.text);
     if (parsed.questions.length === 0) throw new ManualRequired('未解析到题目');
     appendLog(jobId, `测验含 ${parsed.questions.length} 道题，正在请求 AI 作答`);
-    const aiAnswers = await askAi(parsed.questions.map((question, index) => ({ ...question, index: index + 1 })), client, 'answer', { jobId });
+    const aiAnswers: Record<string, string> = {};
+    for (let qi = 0; qi < parsed.questions.length; qi++) {
+      const question = parsed.questions[qi];
+      const detailed = await answerQuestionDetailed({ ...question, index: qi + 1 }, client, { jobId });
+      aiAnswers[question.id] = detailed.answer;
+      appendLog(jobId, `第 ${qi + 1} 题 AI 采样 ${detailed.sampleCount} 次，${detailed.answer ? `置信度 ${Math.round(detailed.confidence * 100)}%` : '未形成一致答案'}`);
+    }
     const submit: Record<string, string> = { ...parsed.form, ...parsed.answers };
     for (const q of parsed.questions) {
       const ans = aiAnswers[q.id];
@@ -368,10 +416,11 @@ export function parseHomeworkPage(html: string): HomeworkQuestion {
   const qtypeCode = String($('#questionDataType').first().attr('value') || '');
   const qtypeLabel = cleanText($('.Zy_TItle .newZy_TItle, .Zy_TItle .colorShallow, .questionType').first().text());
   const detected = classifyQuestionType(qtypeLabel, qtypeCode);
-  if (detected === 'unknown') {
-    throw new ManualRequired(`第 ${Number($('#index').first().attr('value') || 0) + 1} 题是暂不支持的题型（type=${qtypeCode || '未知'}），需要人工作答`);
+  const supportedHomeworkTypes = ['single', 'multiple', 'judgement', 'completion', 'shortanswer'] as const;
+  if (!supportedHomeworkTypes.includes(detected as any)) {
+    throw new ManualRequired(`第 ${Number($('#index').first().attr('value') || 0) + 1} 题是暂不支持的题型（type=${qtypeCode || detected}），需要人工作答`);
   }
-  const qtype = detected;
+  const qtype = detected as HomeworkQuestion['qtype'];
   const qid = String($('#questionId').first().attr('value') || '');
   const index = Number($('#index').first().attr('value') || 0);
   const countText = cleanText($('.spancard b').first().text());
@@ -822,10 +871,18 @@ async function runChapterJob(job: AutomationJob, client: ChaoxingClient): Promis
     appendLog(job.id, `开始处理 ${label}`);
     let result: ChapterPointResult;
     try {
-      if (chapterJob.type === 'video' || chapterJob.type === 'audio') {
-        await processVideo(client, course, chapterJob, job.id, signal);
+      if (chapterJob.job === false) {
+        appendLog(job.id, `非任务点附件，跳过：${label}`);
+        result = { key, label, outcome: 'done' };
+        savePointState(task.id, result);
+      } else if (chapterJob.type === 'video' || chapterJob.type === 'audio') {
+        await processVideo(client, course, chapterJob, job.id, signal, task.id);
       } else if (chapterJob.type === 'document') {
         await processDocument(client, course, chapterJob);
+      } else if (chapterJob.type === 'book') {
+        await processBook(client, course, chapterJob);
+      } else if (chapterJob.type === 'discussion') {
+        await processDiscussion(client, course, chapterJob);
       } else if (chapterJob.type === 'read') {
         await processRead(client, course, chapterJob, defaults);
       } else if (chapterJob.type === 'live') {

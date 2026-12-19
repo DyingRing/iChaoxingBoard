@@ -9,6 +9,9 @@
 | `STUDY_DATA_DIR` | `<项目>/data` | SQLite、凭据库、AI 图片与日志目录 |
 | `STUDY_WEB_DIST` | `<项目>/web/dist` | 前端构建产物目录（Android 壳指向 assets 复制目录） |
 | `DESKTOP_NOTIFY` | 未设置 | 置 `0` 关闭桌面 `notify-send`（Android 壳使用） |
+| `STUDY_VIDEO_SINGLE_PACKET` | 自动探测 | `1` 强制尝试单包 `isdrag=4`，`0` 禁用；默认只有任务/状态明确 `enableFastForward` 时才尝试 |
+| `STUDY_AI_VOTE_N` | `3` | 单选/多选/填空 AI 独立采样次数；判断由下项控制 |
+| `STUDY_AI_VOTE_JUDGE` | `5` | 判断题独立采样次数；冲突/有效样本不足返回空并转人工 |
 
 运行时要求：Node ≥ 22.16（`node:sqlite`）。Android 壳内嵌 Node 24.22.1 LTS，不需要外部 Node。
 

@@ -16,6 +16,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.UUID
@@ -57,6 +58,8 @@ class VideoBackgroundPlayer(
     private var released = false
     private var finished = false
     private var resultPosted = false
+    private var handlingQuiz = false
+    private var quizAttempts = 0
 
     private var objectId = ""
     private var knowledgeId = ""
@@ -378,12 +381,59 @@ class VideoBackgroundPlayer(
                     )
                 }
             }
+            "quiz" -> handleVideoQuiz(msg)
             "failed" -> {
                 failResult(
                     msg.optString("message", "后台播放失败"),
                     msg.optDouble("playedTo", playedTo),
                     msg.optDouble("duration", duration),
+                    msg.optBoolean("manual", false),
                 )
+            }
+        }
+    }
+
+
+    /** 视频中途弹题：交给 Node 的 AI 回调；没有答案或验证失败就转人工，绝不盲选首项。 */
+    private fun handleVideoQuiz(msg: JSONObject) {
+        if (finished || released || handlingQuiz) return
+        handlingQuiz = true
+        quizAttempts++
+        if (quizAttempts > 2) {
+            handlingQuiz = false
+            failResult("视频中途弹题重试 2 次仍未通过，需要人工处理", playedTo, duration, true)
+            return
+        }
+        val options = msg.optJSONArray("options") ?: JSONArray()
+        val optList = (0 until options.length()).map { options.optString(it, "") }.filter { it.isNotBlank() }.take(12)
+        if (optList.isEmpty()) {
+            handlingQuiz = false
+            failResult("视频中途弹题未读取到选项，需要人工处理", playedTo, duration, true)
+            return
+        }
+        val body = JSONObject().apply {
+            put("stem", msg.optString("stem", "").take(1000))
+            put("multiple", msg.optBoolean("multiple", false))
+            put("options", JSONArray(optList))
+        }
+        postLog("视频中途弹题出现（${optList.size} 个选项），正在请求 AI 辅助作答")
+        network.execute {
+            val answer = try {
+                val raw = LocalApi.postJson("/api/android/video/requests/$requestId/quiz", body, 130000)
+                JSONObject(raw ?: "").optString("answer", "").takeIf { it.isNotBlank() }
+            } catch (_: Throwable) { null }
+            handler.post {
+                if (finished || released) return@post
+                if (answer.isNullOrBlank()) {
+                    handlingQuiz = false
+                    failResult("视频中途弹题未能自动作答，需要人工处理", playedTo, duration, true)
+                    return@post
+                }
+                val js = "(function(){if(window.__studyApplyQuizAnswer){return window.__studyApplyQuizAnswer(" +
+                    JSONObject.quote(answer) + ");}return false;})()"
+                webView?.evaluateJavascript(js, null)
+                postLog("视频弹题已回填（答案 $answer），等待页面验证")
+                handler.postDelayed({ handlingQuiz = false }, 3500)
             }
         }
     }
@@ -438,13 +488,13 @@ class VideoBackgroundPlayer(
         val finalDur = if (dur.isFinite() && dur > 0) dur else duration
         playedTo = finalPlayed
         duration = finalDur
-        finishWith(true, message, false, finalPlayed, finalDur)
+        finishWith(true, message, false, finalPlayed, finalDur, false)
     }
 
-    private fun failResult(message: String, played: Double = playedTo, dur: Double = duration) {
+    private fun failResult(message: String, played: Double = playedTo, dur: Double = duration, manual: Boolean = false) {
         val finalPlayed = if (played.isFinite()) played else playedTo
         val finalDur = if (dur.isFinite()) dur else duration
-        finishWith(false, message, false, finalPlayed, finalDur)
+        finishWith(false, message, false, finalPlayed, finalDur, manual)
     }
 
     /** 用户主动停止（通知栏停止按钮）。 */
@@ -452,11 +502,11 @@ class VideoBackgroundPlayer(
         if (resultPosted || finished || released) return
         handler.post {
             if (resultPosted || released) return@post
-            finishWith(false, message, true, playedTo, duration)
+            finishWith(false, message, true, playedTo, duration, false)
         }
     }
 
-    private fun finishWith(passed: Boolean, message: String, cancelled: Boolean, played: Double, dur: Double) {
+    private fun finishWith(passed: Boolean, message: String, cancelled: Boolean, played: Double, dur: Double, manual: Boolean = false) {
         if (resultPosted) return
         resultPosted = true
         finished = true
@@ -464,6 +514,7 @@ class VideoBackgroundPlayer(
         val body = JSONObject().apply {
             put("passed", passed)
             if (cancelled) put("cancelled", true)
+            if (manual) put("manual", true)
             put("message", message)
             put("playedTo", Math.round(played))
             put("duration", Math.round(dur))

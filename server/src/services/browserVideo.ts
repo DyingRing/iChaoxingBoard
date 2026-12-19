@@ -2,6 +2,16 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {
+  VIDEO_PAGE_STATE_EXPRESSION,
+  VIDEO_PLAYBACK_SHIELD_SCRIPT,
+  VIDEO_QUIZ_CONTINUE_EXPRESSION,
+  buildVideoFrameReporterScript,
+  buildVideoTopBusScript,
+  buildVideoQuizApplyExpression,
+  type VideoPageState,
+  type VideoQuiz,
+} from './videoPageRuntime.ts';
 
 /**
  * 视频任务「浏览器真实播放」。
@@ -24,6 +34,8 @@ export interface BrowserVideoOptions {
   maxWaitMs?: number;
   onProgress?: (percent: number, info: { currentTime: number; duration: number }) => void;
   onLog?: (line: string) => void;
+  /** 页面出现视频弹题时回调；返回字母/真假答案；null 表示转人工，不盲选。 */
+  onVideoQuiz?: (quiz: VideoQuiz) => Promise<string | null>;
   signal?: AbortSignal;
 }
 
@@ -33,6 +45,7 @@ export interface BrowserVideoResult {
   playedTo: number;
   message: string;
   cancelled?: boolean;
+  manual?: boolean;
 }
 
 /** 按环境变量与常见安装路径查找本机 Chromium 系浏览器（Edge / Chrome）。 */
@@ -240,6 +253,10 @@ export async function playVideoInBrowser(opts: BrowserVideoOptions): Promise<Bro
     await conn.send('Page.enable', {}, sessionId);
     await conn.send('Runtime.enable', {}, sessionId);
     await conn.send('Network.enable', {}, sessionId);
+    // 每个新文档在页面脚本之前装好后台可见性保护和顶层 iframe 状态总线。
+    await conn.send('Page.addScriptToEvaluateOnNewDocument', { source: VIDEO_PLAYBACK_SHIELD_SCRIPT }, sessionId);
+    await conn.send('Page.addScriptToEvaluateOnNewDocument', { source: buildVideoTopBusScript(opts.objectId) }, sessionId);
+    await conn.send('Page.addScriptToEvaluateOnNewDocument', { source: buildVideoFrameReporterScript(opts.objectId) }, sessionId);
 
     const cookieList = Object.entries(opts.cookies)
       .filter(([, value]) => value != null && value !== '')
@@ -254,10 +271,54 @@ export async function playVideoInBrowser(opts: BrowserVideoOptions): Promise<Bro
       return res?.result?.value;
     };
 
+    const readVideoPageState = async (videoContextId: number): Promise<VideoPageState | null> => {
+      const candidates: Array<number | undefined> = [videoContextId, undefined];
+      let merged: VideoPageState | null = null;
+      for (const contextId of candidates) {
+        const raw = await evaluate(VIDEO_PAGE_STATE_EXPRESSION, contextId).catch(() => null);
+        if (!raw) continue;
+        let parsed: any = raw;
+        try { parsed = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch { continue; }
+        if (!parsed || typeof parsed !== 'object') continue;
+        const state: VideoPageState = {
+          quiz: parsed.quiz || null,
+          annotation: Boolean(parsed.annotation),
+          antispider: parsed.antispider || { blocked: false },
+          contextId,
+        };
+        if (!merged) merged = state;
+        else {
+          if (!merged.quiz && state.quiz) { merged.quiz = state.quiz; merged.contextId = contextId; }
+          merged.annotation = merged.annotation || state.annotation;
+          if (!merged.antispider.blocked && state.antispider.blocked) merged.antispider = state.antispider;
+        }
+      }
+      // 跨 iframe 的状态由注入 reporter 通过 postMessage 汇总到顶层总线；只采信当前页面初始化后的新事件。
+      const busRaw = await evaluate(`JSON.stringify(window.__studyVideoBus || null)`, undefined).catch(() => null);
+      if (busRaw) {
+        try {
+          const bus = JSON.parse(String(busRaw));
+          const cutoff = Date.now() - 15 * 60 * 1000;
+          for (const entry of Object.values<any>(bus?.frames || {})) {
+            if (!entry || Number(entry.at || 0) < cutoff) continue;
+            const state = entry.state || {};
+            if (!merged) merged = { quiz: null, annotation: false, antispider: { blocked: false } };
+            if (!merged.quiz && state.quiz) {
+              merged.quiz = { ...state.quiz, source: 'frame' };
+              merged.contextId = undefined;
+            }
+            merged.annotation = merged.annotation || Boolean(state.annotation);
+            if (!merged.antispider.blocked && state.antispider?.blocked) merged.antispider = state.antispider;
+          }
+        } catch { /* ignore malformed bus */ }
+      }
+      return merged;
+    };
+
     // 1) 依次打开章节卡片分页，找到 data.objectid 匹配的目标视频 iframe。
     let foundPage = false;
     let lastPageState: any = null;
-    for (const num of ['0', '1', '2', '3']) {
+    for (const num of ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9']) {
       if (opts.signal?.aborted) throw new Error('视频任务已取消');
       await conn.send('Page.navigate', { url: cardsUrl(opts.course, opts.knowledgeId, num) }, sessionId);
       await sleep(2500);
@@ -353,9 +414,51 @@ export async function playVideoInBrowser(opts: BrowserVideoOptions): Promise<Bro
     let lastPausedResumeAt = 0;
     let lastReportedPercent = -1;
     let endedAt = 0;
+    let handlingQuiz = false;
+    let lastAnnotationAt = 0;
 
     while (!passedFlag.value) {
       if (opts.signal?.aborted) throw new Error('视频任务已取消');
+      const pageState = await readVideoPageState(videoCtxId).catch(() => null);
+      if (pageState?.antispider?.blocked) {
+        return {
+          passed: false, manual: true, duration, playedTo: currentTime,
+          message: `检测到验证/反爬拦截，已停止自动播放：${pageState.antispider.reason || '需要人工验证'}`,
+        };
+      }
+      if (pageState?.annotation && Date.now() - lastAnnotationAt > 1500) {
+        lastAnnotationAt = Date.now();
+        await evaluate(VIDEO_QUIZ_CONTINUE_EXPRESSION, pageState.contextId ?? videoCtxId).catch(() => null);
+      }
+      if (pageState?.quiz && !handlingQuiz) {
+        handlingQuiz = true;
+        const quiz = pageState.quiz;
+        log(`视频弹题出现：${quiz.stem.slice(0, 80)}（${quiz.options.length} 个选项）`);
+        let answer: string | null = null;
+        try { answer = opts.onVideoQuiz ? await opts.onVideoQuiz(quiz) : null; } catch { answer = null; }
+        if (!answer) {
+          return {
+            passed: false, manual: true, duration, playedTo: currentTime,
+            message: `视频中途弹题需要人工处理（未能自动作答）：${quiz.stem.slice(0, 100)}`,
+          };
+        }
+        const applyRaw = await evaluate(buildVideoQuizApplyExpression(answer), pageState.contextId ?? videoCtxId).catch(() => null);
+        let applied: any = null;
+        try { applied = typeof applyRaw === 'string' ? JSON.parse(applyRaw) : applyRaw; } catch { /* ignore */ }
+        log(`视频弹题回填：${applied?.ok ? `已提交 ${String(answer)}` : (applied?.message || '回填失败')}`);
+        await sleep(1200);
+        await evaluate(VIDEO_QUIZ_CONTINUE_EXPRESSION, pageState.contextId ?? videoCtxId).catch(() => null);
+        await sleep(800);
+        const after = await readVideoPageState(videoCtxId).catch(() => null);
+        if (after?.quiz) {
+          return {
+            passed: false, manual: true, duration, playedTo: currentTime,
+            message: `视频弹题未能确认通过，已转人工：${quiz.stem.slice(0, 100)}`,
+          };
+        }
+        handlingQuiz = false;
+        continue;
+      }
       const raw = await evaluate(`(() => {
         const v = document.querySelector('video');
         if (!v) return '';

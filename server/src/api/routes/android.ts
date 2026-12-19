@@ -5,6 +5,7 @@ import {
   finishAndroidVideo,
   getAndroidVideoConfig,
   listPendingAndroidVideo,
+  resolveAndroidVideoQuiz,
   updateAndroidVideoProgress,
 } from '../../services/androidVideo.ts';
 
@@ -37,6 +38,18 @@ androidRouter.post('/android/video/requests/:id/progress', (req, res) => {
   const ok = updateAndroidVideoProgress(String(req.params.id), req.body || {});
   if (!ok) return res.status(404).json({ error: '播放请求不存在或已结束' });
   res.json({ ok: true });
+});
+
+androidRouter.post('/android/video/requests/:id/quiz', async (req, res) => {
+  const quiz = req.body && typeof req.body === 'object' ? req.body : {};
+  const options = Array.isArray(quiz.options) ? quiz.options.map((v: unknown) => String(v)).filter(Boolean).slice(0, 12) : [];
+  if (!options.length) return res.status(400).json({ error: 'quiz options required' });
+  const answer = await resolveAndroidVideoQuiz(String(req.params.id), {
+    stem: String(quiz.stem || '').slice(0, 1000),
+    options,
+    multiple: Boolean(quiz.multiple),
+  });
+  res.json({ answer: answer || null, manual: !answer });
 });
 
 androidRouter.post('/android/video/requests/:id/result', (req, res) => {

@@ -3,6 +3,7 @@ import type { ChapterJob } from '../chaoxing/parsers.ts';
 import type { CourseRow } from '../types.ts';
 import { buildVideoEnc, isVideoPassed, normalizePlayTime, normalizeVideoDuration } from './videoProgress.ts';
 import { getVideoRateLimiter } from './videoScheduler.ts';
+import { clearVideoCheckpoint, getVideoCheckpointMs, saveVideoCheckpointMs } from './videoCheckpoints.ts';
 
 /**
  * 直接协议播放入口，参考 chaoxing-fanya 的 study_video/video_progress_log：
@@ -29,6 +30,8 @@ export interface DirectVideoOptions {
   /** 最大 403 重试次数。 */
   maxForbiddenRetries?: number;
   signal?: AbortSignal;
+  /** 自动化任务 ID，用于视频检查点（与 objectId 组成键）。 */
+  taskId?: string;
 }
 
 export interface DirectVideoResult {
@@ -39,10 +42,11 @@ export interface DirectVideoResult {
   forbidden?: boolean;
 }
 
-interface VideoStatus {
+export interface VideoStatus {
   duration: number;
   dtoken: string;
   status: string;
+  enableFastForward?: boolean;
 }
 
 function rawField(job: ChapterJob, ...keys: string[]): unknown {
@@ -73,6 +77,7 @@ export function resolveVideoRtCandidates(job: ChapterJob): Array<string | undefi
 export function buildDirectLogUrl(input: {
   course: CourseRow; job: ChapterJob; uid: string; dtoken: string;
   playingTime: number; duration: number; rt?: string; dtype?: 'Video' | 'Audio';
+  isdrag?: string | number;
   now?: number;
 }): string {
   const { course, job, uid, dtoken, duration } = input;
@@ -86,7 +91,7 @@ export function buildDirectLogUrl(input: {
     courseId: String(course.source_id),
     jobid: String(job.jobid),
     userid: String(uid),
-    isdrag: '3',
+    isdrag: String(input.isdrag ?? '3'),
     view: 'pc',
     enc: buildVideoEnc({
       clazzId: String(course.class_id), uid, jobid: String(job.jobid),
@@ -119,10 +124,33 @@ export async function fetchVideoStatus(client: ChaoxingClient, job: ChapterJob):
   const dtoken = String(info.dtoken || info.token || '');
   if (!duration) throw new Error('视频状态未返回有效时长');
   if (!dtoken) throw new Error('视频状态未返回 dtoken');
-  return { duration, dtoken, status: String(info.status) };
+  const fast = info.enableFastForward;
+  const enableFastForward = fast === true || fast === 1 || ['1', 'true', 'yes'].includes(String(fast ?? '').toLowerCase());
+  return { duration, dtoken, status: String(info.status), enableFastForward };
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** 只有任务/状态明确声明允许快进时才发单包 isdrag=4；默认保持连续播放。 */
+export function allowsSinglePacket(job: ChapterJob, status?: Pick<VideoStatus, 'enableFastForward'>): boolean {
+  const env = String(process.env.STUDY_VIDEO_SINGLE_PACKET ?? '').trim();
+  if (env === '1' || env.toLowerCase() === 'true') return true;
+  if (env === '0' || env.toLowerCase() === 'false') return false;
+  if (status?.enableFastForward === true) return true;
+  const raw = [
+    rawField(job, 'enableFastForward'), rawField(job, 'enableFastSubmit'), rawField(job, 'fastForward'),
+    rawField(job, 'property')?.toString?.(),
+  ].filter((v) => v !== undefined && v !== null).map(String);
+  return raw.some((v) => /^(1|true|yes)$/i.test(v.trim()));
+}
+
+/** 保守恢复：服务端进度与本地检查点都有效时取较小值，避免旧检查点跳过未完成学习。 */
+export function resolveVideoStartTime(serverPlayTime: number, checkpointSeconds: number, duration: number): number {
+  const server = Math.max(0, Number.isFinite(serverPlayTime) ? serverPlayTime : 0);
+  const checkpoint = Math.max(0, Number.isFinite(checkpointSeconds) ? checkpointSeconds : 0);
+  const chosen = server > 0 && checkpoint > 0 ? Math.min(server, checkpoint) : (checkpoint > 0 ? checkpoint : server);
+  return Math.min(Math.max(0, duration), Math.floor(chosen));
+}
 
 export async function playVideoDirect(opts: DirectVideoOptions): Promise<DirectVideoResult> {
   if (opts.signal?.aborted) throw new Error('视频任务已取消');
@@ -131,7 +159,15 @@ export async function playVideoDirect(opts: DirectVideoOptions): Promise<DirectV
   const speed = Math.max(0.5, Math.min(4, Number(opts.speed) || 1));
   let status = await fetchVideoStatus(client, job);
   let { duration, dtoken } = status;
-  let playTime = normalizePlayTime(rawField(job, 'playTime'), duration);
+  const serverPlayTime = normalizePlayTime(rawField(job, 'playTime'), duration);
+  const checkpointSeconds = opts.taskId ? getVideoCheckpointMs(opts.taskId, String(job.objectid)) / 1000 : 0;
+  let playTime = resolveVideoStartTime(serverPlayTime, checkpointSeconds, duration);
+  const canSinglePacket = allowsSinglePacket(job, status);
+  if (checkpointSeconds > 0 || serverPlayTime > 0) {
+    opts.onLog?.(`视频从 ${playTime} 秒恢复（服务端 ${serverPlayTime} 秒，本地检查点 ${Math.round(checkpointSeconds)} 秒）`);
+  }
+  if (canSinglePacket) opts.onLog?.(`平台声明允许快进，优先尝试单包上报（isdrag=4）`); else opts.onLog?.('平台未声明允许快进，保持连续进度上报（isdrag=3）');
+  let lastCheckpointSaveAt = 0;
   const rts = resolveVideoRtCandidates(job);
   let rtIndex = 0;
   let forbiddenRetries = 0;
@@ -144,12 +180,12 @@ export async function playVideoDirect(opts: DirectVideoOptions): Promise<DirectV
   let lastLogAt = 0;
 
   const log = (line: string) => opts.onLog?.(line);
-  const report = async (seconds: number) => {
+  const report = async (seconds: number, isdrag: string | number = '3') => {
     await getVideoRateLimiter().wait();
     const rt = rts[rtIndex % rts.length];
     const url = buildDirectLogUrl({
       course, job, uid: String(client.uid), dtoken, playingTime: seconds, duration, rt,
-      dtype: job.type === 'audio' ? 'Audio' : 'Video', now: Date.now(),
+      dtype: job.type === 'audio' ? 'Audio' : 'Video', isdrag, now: Date.now(),
     });
     const res = await client.request(url, { headers: VIDEO_HEADERS });
     let json: any = null;
@@ -161,8 +197,8 @@ export async function playVideoDirect(opts: DirectVideoOptions): Promise<DirectV
     };
   };
 
-  const reportPassed = async (seconds: number): Promise<boolean> => {
-    let result = await report(seconds);
+  const reportPassed = async (seconds: number, isdrag: string | number = '3'): Promise<boolean> => {
+    let result = await report(seconds, isdrag);
     if (result.passed) return true;
     if (result.status === 403) {
       if (forbiddenRetries >= maxForbidden) {
@@ -192,12 +228,14 @@ export async function playVideoDirect(opts: DirectVideoOptions): Promise<DirectV
     return false;
   };
 
-  // 和 fanya 一样先尝试当前进度与完整时长；很多任务直接上报完整时长就会通过。
+  // 续播进度先用普通上报；单包完整时长只在平台明确允许快进时尝试（isdrag=4）。
   if (playTime > 0 && await reportPassed(Math.floor(playTime))) {
+    if (opts.taskId) clearVideoCheckpoint(opts.taskId, String(job.objectid));
     return { passed: true, duration, playedTo: duration, message: '直接协议进度上报通过（续播）' };
   }
-  if (await reportPassed(duration)) {
-    return { passed: true, duration, playedTo: duration, message: '直接协议进度上报通过' };
+  if (canSinglePacket && await reportPassed(duration, '4')) {
+    if (opts.taskId) clearVideoCheckpoint(opts.taskId, String(job.objectid));
+    return { passed: true, duration, playedTo: duration, message: '直接协议单包上报通过（平台允许快进）' };
   }
   if (fatalForbidden) {
     return { passed: false, forbidden: true, duration, playedTo: playTime, message: '直接协议上报持续 403，已停止 direct 模式并交由兜底播放' };
@@ -213,9 +251,14 @@ export async function playVideoDirect(opts: DirectVideoOptions): Promise<DirectV
     if (playTime > lastProgress) {
       lastProgress = playTime;
       opts.onProgress?.(Math.min(100, (playTime / duration) * 100), { currentTime: playTime, duration });
+      if (opts.taskId && Date.now() - lastCheckpointSaveAt > 2000) {
+        lastCheckpointSaveAt = Date.now();
+        saveVideoCheckpointMs(opts.taskId, String(job.objectid), playTime * 1000);
+      }
     }
     if (Date.now() >= nextReportAt || playTime >= duration) {
-      if (await reportPassed(Math.floor(playTime))) {
+      if (await reportPassed(Math.floor(playTime), playTime >= duration ? '3' : '3')) {
+        if (opts.taskId) clearVideoCheckpoint(opts.taskId, String(job.objectid));
         return { passed: true, duration, playedTo: duration, message: '直接协议进度上报通过' };
       }
       if (fatalForbidden) {
@@ -230,7 +273,8 @@ export async function playVideoDirect(opts: DirectVideoOptions): Promise<DirectV
     }
   }
   // 到末尾再确认一次；fanya 说明最后一轮经常需要重发。
-  if (await reportPassed(duration)) {
+  if (await reportPassed(duration, '3')) {
+    if (opts.taskId) clearVideoCheckpoint(opts.taskId, String(job.objectid));
     return { passed: true, duration, playedTo: duration, message: '直接协议进度上报通过' };
   }
   return { passed: false, duration, playedTo: duration, message: `直接协议上报结束但学习通未确认通过（最后一次进度 ${Math.round(lastLogAt)}/${duration} 秒）` };

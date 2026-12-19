@@ -57,15 +57,18 @@ Android 端**不含第二套业务实现**。Kotlin 只负责前台服务、JNI 
 > **默认安全模式**：所有 AI 自动作答默认只保存草稿，不提交试卷或作业。只有在“设置 → AI 答题”显式打开“允许 AI 自动提交”后，最后一步才会自动交卷。
 
 - **章节任务点**：阅读（`readv2`）、文档（`job/document`）、视频/音频真实播放、直播时长、章节测验。
-- **视频/音频**：优先使用 fanya 风格直接协议（`STUDY_VIDEO_MODE=direct`，默认 `auto` 会先试 direct，再按环境回退浏览器/Android WebView）上报进度；页面自带播放器真实播放作为兜底。`STUDY_VIDEO_CONCURRENCY` 控制全局视频并发（桌面默认 3、Android 默认 1），`STUDY_AUTOMATION_CONCURRENCY` 控制跨章节 automation worker（默认 2），`STUDY_VIDEO_REPORT_INTERVAL_MS` 控制全局上报间隔（默认 2000ms）。
+- **视频中途弹题/反爬**：页面出现 `.ans-videoquiz`、`#videoquiz-submit`、`.ans-videoannotation .continueLearn` 时暂停自动推进并调用 AI 辅助作答；无答案、反爬/验证码/人脸核验直接转人工，不盲选首项（`server/src/services/videoPageRuntime.ts`、`videoQuiz.ts`）。
+- **视频/音频**：优先使用 fanya 风格直接协议（`STUDY_VIDEO_MODE=direct`，默认 `auto` 会先试 direct，再按环境回退浏览器/Android WebView）上报进度；页面自带播放器真实播放作为兜底。`STUDY_VIDEO_CONCURRENCY` 控制全局视频并发（桌面默认 3、Android 默认 1），`STUDY_AUTOMATION_CONCURRENCY` 控制跨章节 automation worker（默认 2），`STUDY_VIDEO_REPORT_INTERVAL_MS` 控制全局上报间隔（默认 2000ms）；检测到互动题/时间轴元数据时自动跳过 direct 改用页面播放。单包 `isdrag=4` 只在平台/任务明确声明 `enableFastForward` 时尝试（可用 `STUDY_VIDEO_SINGLE_PACKET=1/0` 强制/禁用）；视频位置保存 SQLite 检查点，恢复时取服务端与本地较小值。
   - **桌面端**：通过本机 Edge/Chrome 无头浏览器打开章节页播放；需要本机装有 Edge 或 Chrome，可用 `STUDY_BROWSER_PATH` 指定浏览器路径、`STUDY_VIDEO_SPEED` 设置播放倍速（默认 1 倍速，真实播放约等于视频时长）。
   - **Android 端**：后端创建挂课播放请求，常驻的 `NodeService` 在后台轮询领取，并在服务内的隐藏 WebView（不显示悬浮窗）中注入已绑定账号的 Cookie 打开章节页，触发页面自带播放器真实播放，播放进度与结果通过本机接口回传（见 `server/src/services/androidVideo.ts`、`android/app/src/main/assets/study-video-player.js`）。
     - 隐藏 WebView 显式使用**桌面 Chrome UA**：学习通检测到 Android UA 会走移动端/App 内播放逻辑，不再发送网页端 `/multimedia/log` 上报（实测 0 次上报、`isPassed` 永远为 false）；桌面 UA 下页面会按 0s / 约 60s / 结束正常上报，结束那次响应即 `isPassed:true`。
     - 后台保活：重写 WebView 可见性、页面内伪造 `document.hidden/visibilityState` 并拦截 `visibilitychange`、原生侧每 1.2 秒驱动页面 tick；播放期间持有 `PARTIAL_WAKE_LOCK` 与 `WifiLock`；渲染进程被系统回收时自动重建隐藏 WebView 续播。
     - 播放停滞自动恢复：进度 30 秒无进展时区分「被暂停 / 缓冲卡住 / 播放无响应」，每 10 秒自动 `play()` 并轻微回退触发重新缓冲；持续 3 分钟仍无进展则自动重载章节页续播（最多 2 次），超过 100 秒无页面消息也会由原生看门狗重载。
     - 权限引导：首次启动若尚未加入电池优化白名单，会弹窗引导「允许课序后台运行」（忽略电池优化），并提供国产 ROM 的自启动设置入口；授权后即可切到其他应用继续挂课，通知栏显示进度并提供“停止挂课”按钮。
-- **章节测验**：解析题目（兼容 `.TiMu.singleQuesId` 与新版 `.aiArea > .TiMu.newTiMu` 两种结构）→ AI 作答 → 默认保存草稿；开启自动提交后才正式提交并回查章节是否完成。
+- **章节测验**：解析题目（兼容 `.TiMu.singleQuesId`、新版 `.aiArea > .TiMu.newTiMu`、`.questionLi`、`.mark_read` 复合题）→ AI 多次采样一致性投票（单选/多选/填空默认 3 次、判断默认 5 次，可用 `STUDY_AI_VOTE_N` / `STUDY_AI_VOTE_JUDGE` 覆盖）→ 默认保存草稿；开启自动提交后才正式提交并回查章节是否完成。答案记忆表 `answer_memory` 只接受平台/人工明确确认的答案，AI 低置信/冲突返回人工。
 - **字体混淆**：解码超星 `cxSecretStyle` 临时字体（纯 Node 的 TrueType `glyf` 解析 + 哈希映射表），避免题干被替换成错字。
+- **电子书/讨论**：`insertbook` 走 `/mooc-ans/job/book`；`discussion/BBS` 默认转人工，不自动发帖；`attachment.job=false` 标记为非任务点并跳过上报。
+- **可选本地模块**：`checkin.ts`（签到仅预览并强制人工确认）、`questionBank.ts`（本地题库导入/导出/相似度匹配/选项字母重映射）、`examPaper.ts`（整卷预览/阅卷页题目提取）。
 - **空章节**：无任务点或空页面时调用 `studentstudyAjax` 并用课程进度接口多次回查确认；多次回查仍不完成才转人工。
 - **图片题**：保留题干与选项中的 `<img>`（含 `data-src`/`data-original`）与内联 `background-image`；用当前会话下载为 base64，按题附带 `image_url` 发给多模态模型。
 - **独立逐题作业**（手机端 `work/phone/doHomeWork`）：AI 逐题作答 → 每题保存 → 用返回的作答记录进入下一题 → 默认最后一题也只保存草稿。支持单选、多选、判断，以及填空、简答/编程等文本题型（不强制要求选项）。

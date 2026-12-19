@@ -16,6 +16,7 @@ interface ToastItem { id: number; message: string; kind: ToastKind; }
 
 export default function App() {
   const [account, setAccount] = useState<{ bound: boolean; username: string } | null>(null);
+  const [accountError, setAccountError] = useState('');
   const [refreshKey, setRefreshKey] = useState(0);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [syncing, setSyncing] = useState(false);
@@ -31,11 +32,13 @@ export default function App() {
   }, [theme]);
 
   const loadAccount = useCallback(async () => {
+    setAccountError('');
     try {
       const data = await get<{ bound: boolean; username: string }>('/account');
       setAccount({ bound: data.bound, username: data.username });
-    } catch {
-      setAccount({ bound: false, username: '' });
+    } catch (error) {
+      // 本地 Node 后端暂时不可用时显示连接错误和重试，不能直接当成学习通未登录。
+      setAccountError((error as Error).message || '无法连接本地服务');
     }
   }, []);
 
@@ -88,7 +91,7 @@ export default function App() {
         if (!status.inFlight && status.latest) {
           if (status.latest.status === 'failed') {
             const message = String(status.latest.error || '请稍后再试');
-            if (/登录|重新登录|Cookie 已过期|尚未绑定|会话/.test(message)) {
+            if (/登录已失效|登录已过期|重新登录|重新扫码|Cookie 已过期|尚未绑定/.test(message)) {
               setAccount({ bound: false, username: '' });
               toast('学习通登录已过期，请重新扫码或登录', 'error');
             } else toast(`同步失败：${message}`, 'error');
@@ -123,7 +126,13 @@ export default function App() {
   }), [refreshKey, bump, toast, syncNow, syncing, theme]);
 
   if (account === null) {
-    return <div className="loading-page"><div className="spinner">●</div><span>正在打开课序…</span></div>;
+    return (
+      <div className="loading-page">
+        <div className="spinner">●</div>
+        <span>{accountError ? `无法连接本地服务：${accountError}` : '正在打开课序…'}</span>
+        {accountError && <button className="btn btn-sm" onClick={() => void loadAccount()}>重试</button>}
+      </div>
+    );
   }
 
   if (!account.bound) {

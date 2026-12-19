@@ -296,8 +296,12 @@ export class ChaoxingClient {
   async validateSession(): Promise<boolean> {
     try {
       const res = await this.request('https://mooc1-api.chaoxing.com/mycourse/backclazzdata?view=json&rss=1', { allowRedirect: false });
-      if (res.status === 401 || res.status === 403) return false;
-      if (res.status >= 300) return false;
+      if (res.status === 401) return false;
+      if (res.status >= 300 && res.status < 400) {
+        const location = res.headers.get('location') || '';
+        if (/passport2\.chaoxing\.com/.test(location)) return false;
+        throw new ChaoxingError(`会话校验被重定向（HTTP ${res.status}）`, { status: res.status });
+      }
       if (res.status !== 200) throw new ChaoxingError(`会话校验接口异常（HTTP ${res.status}）`, { status: res.status });
       const text = String(res.text || '');
       // 200 登录页或明确的未登录提示才是会话失效；不能仅因课程列表为空/结构变化就判定失效。
@@ -306,14 +310,16 @@ export class ChaoxingClient {
       return true;
     } catch (error) {
       if (error instanceof AuthError) return false;
-      // 网络超时、429、5xx 等瞬时错误向上抛出，交给调用方重试/提示，不能伪装成 Cookie 失效。
+      // 网络超时、429、5xx、非登录跳转等错误向上抛出，交给调用方重试/提示，不能伪装成 Cookie 失效。
       throw error;
     }
   }
 
   async fetchCourses(): Promise<ParsedCourse[]> {
     const res = await this.request('https://mooc1-api.chaoxing.com/mycourse/backclazzdata?view=json&rss=1', { allowRedirect: false });
-    if (res.status >= 300) throw new AuthError('学习通登录已失效，请重新登录');
+    if (res.status === 401) throw new AuthError('学习通登录已失效，请重新登录');
+    // 403/非 passport 的 3xx/4xx 可能是反爬、网关或接口变更，不应把用户踢回登录页。
+    if (res.status >= 300) throw new ChaoxingError(`课程列表接口异常（HTTP ${res.status}）`, { status: res.status });
     let json: any;
     try { json = JSON.parse(res.text); } catch { throw new ChaoxingError('课程列表接口返回格式异常'); }
     const courses = parseCourseList(json);

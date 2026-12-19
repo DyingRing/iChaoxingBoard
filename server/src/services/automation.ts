@@ -486,13 +486,28 @@ export function isValidHomeworkAnswer(qtype: HomeworkQuestion['qtype'], answer: 
   const value = String(answer ?? '').trim();
   if (!value) return false;
   if (qtype === 'judgement') return ['true', 'false'].includes(value);
-  if (qtype === 'multiple') return value.length >= 2;
-  if (qtype === 'single') return value.length === 1;
+  // 多选题的提示词允许“确认只有一个正确选项时返回单个字母”，校验必须与提示词一致；
+  // 否则 AI 合法返回 A 时会被误判为“无法匹配选项”。多字母仍按去重排序后的字符串保存。
+  if (qtype === 'multiple') return /^[A-Z]+$/.test(value) && value.length >= 1;
+  if (qtype === 'single') return /^[A-Z]$/.test(value);
   return true;
 }
 
+/** 客观题答案归一化：优先按字母解析；若模型返回了完整选项正文，再按选项文本反查字母。 */
 export function normalizeObjectiveAnswer(answer: string, q: HomeworkQuestion): string {
-  return normalizeAnswer(answer, q.qtype, q.options.map((option) => option.letter));
+  const allowed = q.options.map((option) => option.letter).filter(Boolean);
+  const direct = normalizeAnswer(answer, q.qtype, allowed);
+  if (direct) return direct;
+  if (q.qtype !== 'single' && q.qtype !== 'multiple') return '';
+  const raw = cleanText(answer).replace(/\s+/g, '').toLowerCase();
+  if (!raw) return '';
+  const stripPrefix = (text: string) => cleanText(text).replace(/^[A-Za-z][、.．:：\s]*/, '').replace(/\s+/g, '').toLowerCase();
+  const matched = q.options.filter((option) => {
+    const text = stripPrefix(option.text || '');
+    return text.length >= 2 && (raw === text || raw.includes(text) || text.includes(raw));
+  }).map((option) => option.letter.toUpperCase());
+  if (!matched.length) return '';
+  return q.qtype === 'multiple' ? [...new Set(matched)].sort().join('') : matched[0];
 }
 
 /**
@@ -543,7 +558,7 @@ async function processHomework(client: ChaoxingClient, task: TaskRow, job: Autom
       const ctx = { jobId: job.id, taskId: task.id, taskTitle: task.title };
       answer = await answerQuestion(aiQuestion, client, ctx, q.options.map((o) => o.letter));
       if (q.qtype === 'multiple' && answer.length < expectedMin) {
-        appendLog(job.id, `第 ${step + 1} 题是多选题，复核后仍只得到 ${answer || '空'}，可用“检查答案”再次核对`);
+        appendLog(job.id, `第 ${step + 1} 题是多选题，AI 复核后只得到 ${answer || '空'}（按合法答案保存，请手动核对）`);
       }
     }
     if (!isValidHomeworkAnswer(q.qtype, answer)) {

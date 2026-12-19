@@ -303,3 +303,26 @@ test('测验解析：阅读理解共用题干展开为多小题且共用题干�
   assert.equal(parsed.answers['answertyperead-2'], '1');
   assert.equal(parsed.answers['answerread-1'], '');
 });
+
+
+test('独立逐题作业：多选题允许合法单字母答案，并按选项正文反查字母', async () => {
+  const { isValidHomeworkAnswer, normalizeObjectiveAnswer } = await import('../services/automation.ts');
+  assert.equal(isValidHomeworkAnswer('multiple', 'A'), true);
+  assert.equal(isValidHomeworkAnswer('multiple', 'AC'), true);
+  assert.equal(isValidHomeworkAnswer('multiple', ''), false);
+  assert.equal(isValidHomeworkAnswer('multiple', 'A1'), false);
+  const html = `<form id="submitTest">
+    <input id="questionId" value="q2" /><input id="index" value="1" /><input id="questionDataType" value="1" />
+    <input id="courseId" value="c1" /><input id="classId" value="cl1" /><input id="workRelationId" value="w1" />
+    <input id="workRelationAnswerId" value="a1" /><input id="knowledgeid" value="k1" /><input id="enc" value="e1" />
+    <span class="spancard"><b>2/14</b></span>
+    <div class="timuStyle">多选题</div>
+    <div class="Answer workTextWrap"><span class="dxcheck" data="answersq2" orichoice="A">A</span>和平</div>
+    <div class="Answer workTextWrap"><span class="dxcheck" data="answersq2" orichoice="B">B</span>进步</div>
+    <div class="Answer workTextWrap"><span class="dxcheck" data="answersq2" orichoice="C">C</span>民主</div>
+    <input class="answerInput" id="answersq2" name="answersq2" value="" />
+  </form>`;
+  const q = parseHomeworkPage(html);
+  assert.equal(normalizeObjectiveAnswer('和平、民主', q), 'AC');
+  assert.equal(normalizeObjectiveAnswer('A', q), 'A');
+});

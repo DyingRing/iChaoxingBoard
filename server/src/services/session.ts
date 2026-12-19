@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { AuthError, ChaoxingClient } from '../chaoxing/client.ts';
+import { AuthError, ChaoxingClient, CookieJar } from '../chaoxing/client.ts';
 import { vault } from '../vault.ts';
 import { nowIso } from '../time.ts';
 import { logActivity } from '../db.ts';
@@ -46,6 +46,23 @@ export async function importCookie(cookie: string): Promise<ChaoxingClient> {
   attachPersistence(client);
   logActivity('account', '已导入学习通 Cookie');
   return client;
+}
+
+/**
+ * Android 隐藏 WebView 在成功加载学习通页面后回传 Cookie。
+ * WebView 可能拿到比 Node 保险库更新的会话 Cookie；合并而不是整库替换，避免丢失其他域 Cookie。
+ */
+export function mergeAndroidWebViewCookies(cookieHeader: string): boolean {
+  const incoming = new CookieJar(String(cookieHeader || ''));
+  if (!incoming.map.size) return false;
+  const current = vault.get<Record<string, string>>('chaoxingCookies', {});
+  const merged: Record<string, string> = { ...current };
+  for (const [name, value] of incoming.map.entries()) merged[name] = value;
+  vault.set('chaoxingCookies', merged);
+  vault.set('chaoxingCookieUpdatedAt', nowIso());
+  // WebView 能加载课程页说明这份 Cookie 可用，清掉可能由后台同步瞬时失败设置的失效标记。
+  clearAuthExpired();
+  return true;
 }
 
 export async function getChaoxingClient(): Promise<ChaoxingClient> {

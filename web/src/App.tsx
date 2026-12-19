@@ -46,10 +46,14 @@ export default function App() {
   useEffect(() => {
     if (!account?.bound) return;
     let stopped = false;
+    let unboundChecks = 0;
     const check = async () => {
       try {
         const data = await get<{ bound: boolean }>('/account');
-        if (!stopped && !data.bound) setAccount({ bound: false, username: '' });
+        if (data.bound) { unboundChecks = 0; return; }
+        // 后台同步/账号校验可能瞬时失败；连续两次确认未绑定再切登录页，避免播放中被误踢。
+        unboundChecks += 1;
+        if (!stopped && unboundChecks >= 2) setAccount({ bound: false, username: '' });
       } catch { /* 网络短暂失败不强制退出 */ }
     };
     const timer = window.setInterval(() => { void check(); }, 12_000);

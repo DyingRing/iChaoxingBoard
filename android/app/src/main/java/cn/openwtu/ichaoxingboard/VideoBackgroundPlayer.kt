@@ -139,6 +139,7 @@ class VideoBackgroundPlayer(
             override fun onPageFinished(v: WebView?, url: String?) {
                 super.onPageFinished(v, url)
                 if (finished || released || url == null || !url.startsWith("http")) return
+                syncCookiesToNode(url)
                 v?.evaluateJavascript(VISIBILITY_GUARD_JS, null)
                 handler.postDelayed({ injectPlayer() }, 250)
             }
@@ -265,6 +266,29 @@ class VideoBackgroundPlayer(
         reloadAttempts = 0
         lastMessageAt = System.currentTimeMillis()
         loadCardsPage(0)
+    }
+
+    /** 把隐藏 WebView 中有效的学习通会话 Cookie 回传 Node，避免后台自动同步使用旧 Cookie 误判登录失效。 */
+    private fun syncCookiesToNode(url: String) {
+        try {
+            val uri = Uri.parse(url)
+            val host = uri.host?.lowercase().orEmpty()
+            val allowed = host == "mooc1.chaoxing.com" || host == "mooc2-ans.chaoxing.com" ||
+                host == "mooc1-api.chaoxing.com" || host == "mooc2.chaoxing.com"
+            if (!allowed || host.startsWith("passport")) return
+            val cookie = cookieManager.getCookie("https://mooc1.chaoxing.com/") ?: return
+            if (!cookie.contains("_uid=") && !cookie.contains("UID=")) return
+            network.execute {
+                try {
+                    val body = JSONObject().apply { put("cookie", cookie) }
+                    LocalApi.postJson("/api/android/video/cookies", body, 4000)
+                } catch (_: Throwable) {
+                    // Cookie 回传失败不影响播放，下一轮页面加载还会重试。
+                }
+            }
+        } catch (_: Throwable) {
+            // 读取 Cookie 失败时忽略。
+        }
     }
 
     private fun cardsUrl(num: Int): String {

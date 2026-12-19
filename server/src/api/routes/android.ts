@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { isAndroidShell } from '../../services/androidVideo.ts';
+import { mergeAndroidWebViewCookies } from '../../services/session.ts';
 import {
   finishAndroidVideo,
   getAndroidVideoConfig,
@@ -26,6 +27,12 @@ androidRouter.use('/android/video', requireAndroidBridge);
 
 androidRouter.get('/android/video/pending', (_req, res) => {
   res.json({ request: listPendingAndroidVideo() });
+});
+
+androidRouter.post('/android/video/cookies', (req, res) => {
+  const cookie = String(req.body?.cookie || '').trim();
+  if (!cookie) return res.status(400).json({ error: 'cookie required' });
+  res.json({ ok: mergeAndroidWebViewCookies(cookie) });
 });
 
 androidRouter.get('/android/video/requests/:id', (req, res) => {

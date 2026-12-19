@@ -123,7 +123,8 @@ android/app/build/outputs/apk/release/app-release.apk
 - `NodeService` 最多同时管理 2 个隐藏 WebView 播放槽位；播放请求有 2 小时超时（`STUDY_VIDEO_MAX_WAIT_MS`），automation 取消会联动停止对应 Android 请求。
 - 默认 `auto` 模式优先走 Node 的 fanya 风格直接协议（`STUDY_VIDEO_MODE=auto`），仅 direct 失败时回退到 Android WebView；`STUDY_VIDEO_CONCURRENCY` 控制 direct 并发。
 
-- 账号退出/登录失效/用户名变化时，NodeService 会取消当前隐藏播放并清理 WebView `CookieManager`。
+- 账号退出/登录失效/用户名变化时，NodeService 会取消当前隐藏播放并清理 WebView `CookieManager`。账号状态轮询采用连续 3 次未绑定确认，避免瞬时校验失败误清 Cookie。
+- 隐藏 WebView 成功加载学习通页面后会把有效会话 Cookie 回传 Node 保险库；Android 壳在视频播放期间跳过自动同步，避免 Node 侧旧 Cookie 校验失败误标登录失效导致播放中断/弹回登录页。
 
 - 视频中途弹题：注入脚本识别 `.ans-videoquiz`/`#videoquiz-submit`/`#videoquiz-continue`，原生通过 `/api/android/video/requests/:id/quiz` 请求 Node AI 答案后回填；无答案、反爬页或人脸核验会以 `manual` 结果转人工，不盲选。
 - 后台保护：捕获真实可见性并在真实后台且无弹题时拦截 `pause()`；低电量（<=15% 且非充电）时隐藏 WebView 并发自动降为 1（正常上限 2）。

@@ -9,6 +9,7 @@ process.env.STUDY_ANDROID_SHELL = '1';
 process.env.STUDY_ANDROID_BRIDGE_TOKEN = 'bridge-test-token';
 const { createApp } = await import('../app.ts');
 const { playVideoOnAndroid, resetAndroidVideoRequestsForTest } = await import('../services/androidVideo.ts');
+const { vault } = await import('../vault.ts');
 
 test('Android 视频桥：无 token 拒绝，带 token 才能读取播放配置与 Cookie', async () => {
   const server = createApp().listen(0, '127.0.0.1');
@@ -24,6 +25,18 @@ test('Android 视频桥：无 token 拒绝，带 token 才能读取播放配置�
   try {
     const noToken = await fetch(`${base}/api/android/video/pending`);
     assert.equal(noToken.status, 403);
+    const cookieNoToken = await fetch(`${base}/api/android/video/cookies`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cookie: '_uid=web-uid' }),
+    });
+    assert.equal(cookieNoToken.status, 403);
+    const cookieSync = await fetch(`${base}/api/android/video/cookies`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Study-Bridge-Token': 'bridge-test-token' },
+      body: JSON.stringify({ cookie: '_uid=web-uid; UID=web-uid; fid=web-fid' }),
+    });
+    assert.equal(cookieSync.status, 200);
+    assert.equal((await cookieSync.json() as any).ok, true);
+    assert.equal((vault.get<any>('chaoxingCookies', {}))._uid, 'web-uid');
+    assert.equal((vault.get<any>('chaoxingCookies', {})).fid, 'web-fid');
     const good = await fetch(`${base}/api/android/video/pending`, { headers: { 'X-Study-Bridge-Token': 'bridge-test-token' } });
     assert.equal(good.status, 200);
     const list = await good.json() as any;

@@ -4,6 +4,7 @@ import { getAccountStatus } from './services/session.ts';
 import { syncAll, getSyncStatus } from './services/sync.ts';
 import { startReminderLoop, stopReminderLoop } from './services/reminders.ts';
 import { startAutomationLoop, stopAutomationLoop } from './services/automation.ts';
+import { hasActiveAndroidVideo } from './services/androidVideo.ts';
 import { getSetting, setSetting, logActivity } from './db.ts';
 
 let syncTimer: NodeJS.Timeout | null = null;
@@ -15,6 +16,8 @@ function maybeAutoSync(): void {
   const last = Number(getSetting('lastAutoSyncAtMs', 0));
   if (Date.now() - last < minutes * 60_000) return;
   if (!getAccountStatus().bound) return;
+  // 隐藏 WebView 播放期间不跑自动同步：学习通 Cookie 可能被页面刷新，而 Node 侧旧 Cookie 校验失败会误标登录失效。
+  if (process.env.STUDY_ANDROID_SHELL === '1' && hasActiveAndroidVideo()) return;
   setSetting('lastAutoSyncAtMs', Date.now());
   void syncAll('auto').catch((error) => console.error('[auto-sync]', error));
 }

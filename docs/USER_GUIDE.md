@@ -680,6 +680,7 @@ filesDir/node-data/
 | --- | --- | --- |
 | GET | `/api/android/video/pending` | 领取待播放请求 |
 | GET | `/api/android/video/requests/:id` | 获取播放配置（含 Cookie） |
+| POST | `/api/android/video/cookies` | 隐藏 WebView 把有效会话 Cookie 回传 Node 保险库 |
 | POST | `/api/android/video/requests/:id/progress` | 回传进度和日志 |
 | POST | `/api/android/video/requests/:id/quiz` | 提交页面弹题，返回 AI 答案或 `manual` |
 | POST | `/api/android/video/requests/:id/result` | 回传播放结果 |

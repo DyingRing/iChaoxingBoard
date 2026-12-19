@@ -45,6 +45,7 @@ class NodeService : Service() {
     private var wifiLock: WifiManager.WifiLock? = null
     private val cookieManager = CookieManager.getInstance()
     private var lastAccountKey: String? = null
+    private var unboundPolls = 0
     private var pollTicks = 0
 
     override fun onCreate() {
@@ -191,10 +192,25 @@ class NodeService : Service() {
             val username = json.optString("username", "")
             val key = if (bound) "bound:$username" else ""
             val previous = lastAccountKey
-            lastAccountKey = key
-            if (previous == null && !bound) {
-                mainHandler.post { clearWebViewCookies() }
-            } else if (previous != null && previous != key && (previous.isNotBlank() || !bound)) {
+            if (bound) {
+                unboundPolls = 0
+                lastAccountKey = key
+                // 明确切换到另一个账号时立即停止旧播放并清理 Cookie。
+                if (previous != null && previous != key && previous.isNotBlank()) {
+                    mainHandler.post {
+                        cancelActiveVideo()
+                        clearWebViewCookies()
+                    }
+                }
+                return
+            }
+            // 账号接口可能因后台同步/瞬时校验失败短暂返回未绑定，连续 3 次确认后再清理，
+            // 避免隐藏 WebView 正在播放时被误判掉登录、清掉 Cookie 并弹回登录页。
+            unboundPolls++
+            if (previous == null) {
+                lastAccountKey = key
+            } else if (previous.isNotBlank() && unboundPolls >= 3) {
+                lastAccountKey = key
                 mainHandler.post {
                     cancelActiveVideo()
                     clearWebViewCookies()

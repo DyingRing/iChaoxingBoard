@@ -239,6 +239,11 @@ export function cancelAllAndroidVideos(message = '后台服务停止'): void {
   for (const id of [...requests.keys()]) settleAndroidVideo(id, { passed: false, cancelled: true, message });
 }
 
+/** 是否有待处理或正在播放的 Android 视频请求；用于避免后台自动同步在播放期间误判会话失效。 */
+export function hasActiveAndroidVideo(): boolean {
+  return requests.size > 0;
+}
+
 /** 仅测试使用：清空挂起请求（不触发 resolve）。 */
 export function resetAndroidVideoRequestsForTest(): void {
   for (const state of requests.values()) {

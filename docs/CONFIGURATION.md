@@ -9,7 +9,20 @@
 | `STUDY_DATA_DIR` | `<项目>/data` | SQLite、凭据库、AI 图片与日志目录 |
 | `STUDY_WEB_DIST` | `<项目>/web/dist` | 前端构建产物目录（Android 壳指向 assets 复制目录） |
 | `DESKTOP_NOTIFY` | 未设置 | 置 `0` 关闭桌面 `notify-send`（Android 壳使用） |
+| `STUDY_VIDEO_MODE` | `auto` | 视频路径：`auto` / `direct` / `browser` / `android-webview` |
+| `STUDY_VIDEO_FORCE_DIRECT` | 未设置 | 置 `1` 时即使有互动题元数据也走 direct |
+| `STUDY_VIDEO_SPEED` | `1` | 播放倍速，限制在 0.5–4 |
+| `STUDY_VIDEO_CONCURRENCY` | 桌面 `3` / Android `1` | 全局视频并发，最大 12 |
+| `STUDY_AUTOMATION_CONCURRENCY` | `2` | 自动化 worker 数，最大 6 |
+| `STUDY_VIDEO_REPORT_INTERVAL_MS` | `2000` | 全局视频上报最小间隔，最小 250ms |
+| `STUDY_VIDEO_REPORT_MIN_SECONDS` | `30` | 连续播放上报间隔下限（秒） |
+| `STUDY_VIDEO_REPORT_MAX_SECONDS` | `90` | 连续播放上报间隔上限（秒） |
 | `STUDY_VIDEO_SINGLE_PACKET` | 自动探测 | `1` 强制尝试单包 `isdrag=4`，`0` 禁用；默认只有任务/状态明确 `enableFastForward` 时才尝试 |
+| `STUDY_VIDEO_MAX_WAIT_MS` | `7200000` | Android 播放请求最长等待（2 小时），最小 30 秒 |
+| `STUDY_VIDEO_LEASE_MS` | `90000` | Android 播放请求租约（90 秒），最小 30 秒 |
+| `STUDY_BROWSER_PATH` / `BROWSER_PATH` / `CHROME_PATH` | 自动查找 | 指定桌面无头浏览器可执行文件 |
+| `STUDY_ANDROID_SHELL` | 未设置 | Android 壳内部设为 `1`，一般无需手动配置 |
+| `STUDY_ANDROID_BRIDGE_TOKEN` | 未设置 | Android 壳每实例随机 token，用于 `/api/android/video/*` 鉴权 |
 | `STUDY_AI_VOTE_N` | `3` | 单选/多选/填空 AI 独立采样次数；判断由下项控制 |
 | `STUDY_AI_VOTE_JUDGE` | `5` | 判断题独立采样次数；冲突/有效样本不足返回空并转人工 |
 

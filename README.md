@@ -65,10 +65,10 @@ Android 端**不含第二套业务实现**。Kotlin 只负责前台服务、JNI 
     - 后台保活：重写 WebView 可见性、页面内伪造 `document.hidden/visibilityState` 并拦截 `visibilitychange`、原生侧每 1.2 秒驱动页面 tick；播放期间持有 `PARTIAL_WAKE_LOCK` 与 `WifiLock`；渲染进程被系统回收时自动重建隐藏 WebView 续播。
     - 播放停滞自动恢复：进度 30 秒无进展时区分「被暂停 / 缓冲卡住 / 播放无响应」，每 10 秒自动 `play()` 并轻微回退触发重新缓冲；持续 3 分钟仍无进展则自动重载章节页续播（最多 2 次），超过 100 秒无页面消息也会由原生看门狗重载。
     - 权限引导：首次启动若尚未加入电池优化白名单，会弹窗引导「允许课序后台运行」（忽略电池优化），并提供国产 ROM 的自启动设置入口；授权后即可切到其他应用继续挂课，通知栏显示进度并提供“停止挂课”按钮。
-- **章节测验**：解析题目（兼容 `.TiMu.singleQuesId`、新版 `.aiArea > .TiMu.newTiMu`、`.questionLi`、`.mark_read` 复合题）→ AI 多次采样一致性投票（单选/多选/填空默认 3 次、判断默认 5 次，可用 `STUDY_AI_VOTE_N` / `STUDY_AI_VOTE_JUDGE` 覆盖）→ 默认保存草稿；开启自动提交后才正式提交并回查章节是否完成。答案记忆表 `answer_memory` 只接受平台/人工明确确认的答案，AI 低置信/冲突返回人工。
+- **章节测验**：解析题目（兼容 `.TiMu.singleQuesId`、新版 `.aiArea > .TiMu.newTiMu`、`.questionLi`、`.mark_read` 复合题）→ AI 多次采样一致性投票（单选/多选/填空默认 3 次、判断默认 5 次，可用 `STUDY_AI_VOTE_N` / `STUDY_AI_VOTE_JUDGE` 覆盖）→ 默认保存草稿；开启自动提交后才正式提交并回查章节是否完成。答案记忆表 `answer_memory` 查询已接入，只接受平台/人工明确确认的答案；确认写入的界面/API 尚未接入，AI 低置信/冲突返回人工。
 - **字体混淆**：解码超星 `cxSecretStyle` 临时字体（纯 Node 的 TrueType `glyf` 解析 + 哈希映射表），避免题干被替换成错字。
 - **电子书/讨论**：`insertbook` 走 `/mooc-ans/job/book`；`discussion/BBS` 默认转人工，不自动发帖；`attachment.job=false` 标记为非任务点并跳过上报。
-- **可选本地模块**：`checkin.ts`（签到仅预览并强制人工确认）、`questionBank.ts`（本地题库导入/导出/相似度匹配/选项字母重映射）、`examPaper.ts`（整卷预览/阅卷页题目提取）。
+- **可选本地模块**（当前为服务层模块，尚未接入界面/API）：`checkin.ts`（签到仅预览并强制人工确认）、`questionBank.ts`（本地题库导入/导出/相似度匹配/选项字母重映射）、`examPaper.ts`（整卷预览/阅卷页题目提取）。
 - **空章节**：无任务点或空页面时调用 `studentstudyAjax` 并用课程进度接口多次回查确认；多次回查仍不完成才转人工。
 - **图片题**：保留题干与选项中的 `<img>`（含 `data-src`/`data-original`）与内联 `background-image`；用当前会话下载为 base64，按题附带 `image_url` 发给多模态模型。
 - **独立逐题作业**（手机端 `work/phone/doHomeWork`）：AI 逐题作答 → 每题保存 → 用返回的作答记录进入下一题 → 默认最后一题也只保存草稿。支持单选、多选、判断，以及填空、简答/编程等文本题型（不强制要求选项）。
@@ -236,6 +236,7 @@ PATCH  /api/settings/general
 GET    /api/android/video/pending            Android 壳领取挂课请求
 GET    /api/android/video/requests/:id       获取挂课播放配置
 POST   /api/android/video/requests/:id/progress   回传进度/日志
+POST   /api/android/video/requests/:id/quiz       视频弹题请求 AI 答案
 POST   /api/android/video/requests/:id/result     回传播放结果
 ```
 
@@ -277,6 +278,8 @@ npm run check
 
 | 文档 | 内容 |
 | --- | --- |
+| [docs/USER_GUIDE.md](./docs/USER_GUIDE.md) | **完整使用手册**：功能总览、安装登录、页面操作、自动化、AI、视频、Android、环境变量、API 与排错 |
+| [docs/PROJECT_REQUIREMENTS.md](./docs/PROJECT_REQUIREMENTS.md) | **项目需求与验收**：范围、功能需求、非功能需求、数据模型、验收标准与调研落地追踪 |
 | [docs/PROJECT_INTENT.md](./docs/PROJECT_INTENT.md) | 项目北极星与不可偏移的架构约束 |
 | [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) | 分层、数据流、自动化状态机、AI 追溯 |
 | [docs/REFACTOR_PLAN.md](./docs/REFACTOR_PLAN.md) | v2 重构阶段、完成情况与后续项 |
